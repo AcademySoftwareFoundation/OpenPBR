@@ -617,15 +617,15 @@
       <input name="in2" type="float" nodename="base_weight_clamped" />
     </multiply>
     <!-- The metal is the conductor with reflectance F0 = base_weight * base_color at normal incidence, and specular_color
-         times the Schlick reflectance at the grazing angle cosine 1/7 (about 82 degrees). Its normal-incidence reflection
-         amplitude is R0 = sqrt(F0) (cos phi + i sin phi). As for the dielectric, specular_weight scales the reflectance at
-         normal incidence to specular_weight * F0, capped just below 1, keeping the phase of R0. The modulated complex IOR
-         is then (1 + R0')/(1 - R0'), whose real part simplifies to (1 - F0')/|1 - R0'|^2, with F0' the modulated
-         reflectance. -->
-    <open_pbr_metal_phase name="metal_phase_cosine" type="color3">
+         times the Schlick reflectance at the grazing angle cosine 1/7 (about 82 degrees). As for the dielectric,
+         specular_weight modulates its complex IOR: see the helper open_pbr_metal_ior. -->
+    <open_pbr_metal_ior name="metal_ior" type="multioutput">
       <input name="F0" type="color3" nodename="metal_reflectivity" />
       <input name="tint" type="color3" nodename="specular_color_clamped" />
-    </open_pbr_metal_phase>
+      <input name="specular_weight" type="float" nodename="specular_weight_nonnegative" />
+    </open_pbr_metal_ior>
+    <!-- The modulated reflectance at normal incidence, specular_weight * F0 capped just below 1, for the coat-darkening
+         estimate Emetal -->
     <multiply name="metal_F0_scaled" type="color3">
       <input name="in1" type="color3" nodename="metal_reflectivity" />
       <input name="in2" type="float" nodename="specular_weight_nonnegative" />
@@ -635,73 +635,16 @@
       <input name="low" type="float" value="0.0" />
       <input name="high" type="float" value="0.99999" />
     </clamp>
-    <power name="metal_R0_magnitude" type="color3">
-      <input name="in1" type="color3" nodename="metal_F0_modulated" />
-      <input name="in2" type="float" value="0.5" />
-    </power>
-    <multiply name="metal_phase_cosine_sq" type="color3">
-      <input name="in1" type="color3" nodename="metal_phase_cosine" />
-      <input name="in2" type="color3" nodename="metal_phase_cosine" />
-    </multiply>
-    <invert name="metal_phase_sine_sq" type="color3">
-      <input name="in" type="color3" nodename="metal_phase_cosine_sq" />
-    </invert>
-    <max name="metal_phase_sine_sq_pos" type="color3">
-      <input name="in1" type="color3" nodename="metal_phase_sine_sq" />
-      <input name="in2" type="float" value="0.0" />
-    </max>
-    <power name="metal_phase_sine" type="color3">
-      <input name="in1" type="color3" nodename="metal_phase_sine_sq_pos" />
-      <input name="in2" type="float" value="0.5" />
-    </power>
-    <multiply name="metal_R0_real" type="color3">
-      <input name="in1" type="color3" nodename="metal_R0_magnitude" />
-      <input name="in2" type="color3" nodename="metal_phase_cosine" />
-    </multiply>
-    <multiply name="metal_R0_imag" type="color3">
-      <input name="in1" type="color3" nodename="metal_R0_magnitude" />
-      <input name="in2" type="color3" nodename="metal_phase_sine" />
-    </multiply>
-    <invert name="metal_one_minus_R0_real" type="color3">
-      <input name="in" type="color3" nodename="metal_R0_real" />
-    </invert>
-    <multiply name="metal_one_minus_R0_real_sq" type="color3">
-      <input name="in1" type="color3" nodename="metal_one_minus_R0_real" />
-      <input name="in2" type="color3" nodename="metal_one_minus_R0_real" />
-    </multiply>
-    <multiply name="metal_R0_imag_sq" type="color3">
-      <input name="in1" type="color3" nodename="metal_R0_imag" />
-      <input name="in2" type="color3" nodename="metal_R0_imag" />
-    </multiply>
-    <add name="metal_ior_denom" type="color3">
-      <input name="in1" type="color3" nodename="metal_one_minus_R0_real_sq" />
-      <input name="in2" type="color3" nodename="metal_R0_imag_sq" />
-    </add>
-    <invert name="metal_one_minus_F0_modulated" type="color3">
-      <input name="in" type="color3" nodename="metal_F0_modulated" />
-    </invert>
-    <divide name="metal_ior" type="color3">
-      <input name="in1" type="color3" nodename="metal_one_minus_F0_modulated" />
-      <input name="in2" type="color3" nodename="metal_ior_denom" />
-    </divide>
-    <multiply name="metal_two_R0_imag" type="color3">
-      <input name="in1" type="color3" nodename="metal_R0_imag" />
-      <input name="in2" type="float" value="2.0" />
-    </multiply>
-    <divide name="metal_extinction" type="color3">
-      <input name="in1" type="color3" nodename="metal_two_R0_imag" />
-      <input name="in2" type="color3" nodename="metal_ior_denom" />
-    </divide>
     <conductor_bsdf name="metal_bsdf" type="BSDF">
-      <input name="ior" type="color3" nodename="metal_ior" />
-      <input name="extinction" type="color3" nodename="metal_extinction" />
+      <input name="ior" type="color3" nodename="metal_ior" output="ior" />
+      <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
     </conductor_bsdf>
     <conductor_bsdf name="metal_bsdf_tf" type="BSDF">
-      <input name="ior" type="color3" nodename="metal_ior" />
-      <input name="extinction" type="color3" nodename="metal_extinction" />
+      <input name="ior" type="color3" nodename="metal_ior" output="ior" />
+      <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
@@ -716,15 +659,15 @@
 
     <!-- Metal Haze -->
     <conductor_bsdf name="metal_bsdf_haze" type="BSDF">
-      <input name="ior" type="color3" nodename="metal_ior" />
-      <input name="extinction" type="color3" nodename="metal_extinction" />
+      <input name="ior" type="color3" nodename="metal_ior" output="ior" />
+      <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
       <input name="roughness" type="vector2" nodename="haze_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
     </conductor_bsdf>
     <conductor_bsdf name="metal_bsdf_haze_tf" type="BSDF">
-      <input name="ior" type="color3" nodename="metal_ior" />
-      <input name="extinction" type="color3" nodename="metal_extinction" />
+      <input name="ior" type="color3" nodename="metal_ior" output="ior" />
+      <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
       <input name="roughness" type="vector2" nodename="haze_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
@@ -1022,19 +965,22 @@
   </nodegraph>
 
   <!--
-    OpenPBR metal phase node definition
+    OpenPBR metal IOR node definition
   -->
-  <nodedef name="ND_open_pbr_metal_phase" node="open_pbr_metal_phase" nodegroup="pbr"
-           doc="Cosine of the phase of the normal-incidence reflection amplitude R0 = (n - 1)/(n + 1) of the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7 (per channel), using the closed-form approximation recommended in the OpenPBR specification.">
+  <nodedef name="ND_open_pbr_metal_ior" node="open_pbr_metal_ior" nodegroup="pbr"
+           doc="Complex IOR (ior, extinction) of the OpenPBR metal, per channel: the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7, using the closed-form approximation recommended in the OpenPBR specification, then modulated by specular_weight as for the dielectric, which scales the reflectance at normal incidence to specular_weight * F0, capped just below 1, keeping the phase of the normal-incidence reflection amplitude.">
     <input name="F0" type="color3" value="0.8, 0.8, 0.8" />
     <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
-    <output name="out" type="color3" />
+    <input name="specular_weight" type="float" value="1.0" />
+    <output name="ior" type="color3" />
+    <output name="extinction" type="color3" />
   </nodedef>
 
   <!--
-    OpenPBR metal phase graph definition
+    OpenPBR metal IOR graph definition
   -->
-  <nodegraph name="NG_open_pbr_metal_phase" nodedef="ND_open_pbr_metal_phase">
+  <nodegraph name="NG_open_pbr_metal_ior" nodedef="ND_open_pbr_metal_ior">
+    <!-- The conductor's normal-incidence reflection amplitude R0 = sqrt(F0) (cos phi + i sin phi): first its phase -->
     <clamp name="F0_safe" type="color3">
       <input name="in" type="color3" interfacename="F0" />
       <input name="low" type="float" value="0.0001" />
@@ -1102,20 +1048,91 @@
       <input name="in1" type="color3" nodename="radicand_pos" />
       <input name="in2" type="float" value="0.5" />
     </power>
-    <multiply name="R0_real" type="color3">
+    <multiply name="x_estimate" type="color3">
       <input name="in1" type="color3" nodename="radicand_sqrt" />
       <input name="in2" type="float" value="0.04166666667" />
     </multiply>
     <!-- cos(phi) = x/sqrt(F0), at most 1: x is limited to sqrt(F0), the k = 0 dielectric, where no conductor matches F82 -->
     <divide name="cosine_estimate" type="color3">
-      <input name="in1" type="color3" nodename="R0_real" />
+      <input name="in1" type="color3" nodename="x_estimate" />
       <input name="in2" type="color3" nodename="amplitude" />
     </divide>
     <min name="phase_cosine" type="color3">
       <input name="in1" type="color3" nodename="cosine_estimate" />
       <input name="in2" type="float" value="1.0" />
     </min>
-    <output name="out" type="color3" nodename="phase_cosine" />
+    <!-- specular_weight scales the reflectance at normal incidence to specular_weight * F0, capped just below 1,
+         keeping the phase: R0' = sqrt(F0') (cos phi + i sin phi) -->
+    <multiply name="F0_scaled" type="color3">
+      <input name="in1" type="color3" interfacename="F0" />
+      <input name="in2" type="float" interfacename="specular_weight" />
+    </multiply>
+    <clamp name="F0_modulated" type="color3">
+      <input name="in" type="color3" nodename="F0_scaled" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="0.99999" />
+    </clamp>
+    <power name="R0_magnitude" type="color3">
+      <input name="in1" type="color3" nodename="F0_modulated" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <multiply name="phase_cosine_sq" type="color3">
+      <input name="in1" type="color3" nodename="phase_cosine" />
+      <input name="in2" type="color3" nodename="phase_cosine" />
+    </multiply>
+    <invert name="phase_sine_sq" type="color3">
+      <input name="in" type="color3" nodename="phase_cosine_sq" />
+    </invert>
+    <max name="phase_sine_sq_pos" type="color3">
+      <input name="in1" type="color3" nodename="phase_sine_sq" />
+      <input name="in2" type="float" value="0.0" />
+    </max>
+    <power name="phase_sine" type="color3">
+      <input name="in1" type="color3" nodename="phase_sine_sq_pos" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <multiply name="R0_real" type="color3">
+      <input name="in1" type="color3" nodename="R0_magnitude" />
+      <input name="in2" type="color3" nodename="phase_cosine" />
+    </multiply>
+    <multiply name="R0_imag" type="color3">
+      <input name="in1" type="color3" nodename="R0_magnitude" />
+      <input name="in2" type="color3" nodename="phase_sine" />
+    </multiply>
+    <!-- The modulated complex IOR (1 + R0')/(1 - R0'): real part (1 - F0')/|1 - R0'|^2, imaginary part
+         2 Im(R0')/|1 - R0'|^2 -->
+    <invert name="one_minus_R0_real" type="color3">
+      <input name="in" type="color3" nodename="R0_real" />
+    </invert>
+    <multiply name="one_minus_R0_real_sq" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_R0_real" />
+      <input name="in2" type="color3" nodename="one_minus_R0_real" />
+    </multiply>
+    <multiply name="R0_imag_sq" type="color3">
+      <input name="in1" type="color3" nodename="R0_imag" />
+      <input name="in2" type="color3" nodename="R0_imag" />
+    </multiply>
+    <add name="ior_denom" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_R0_real_sq" />
+      <input name="in2" type="color3" nodename="R0_imag_sq" />
+    </add>
+    <invert name="one_minus_F0_modulated" type="color3">
+      <input name="in" type="color3" nodename="F0_modulated" />
+    </invert>
+    <divide name="ior_real" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_F0_modulated" />
+      <input name="in2" type="color3" nodename="ior_denom" />
+    </divide>
+    <multiply name="two_R0_imag" type="color3">
+      <input name="in1" type="color3" nodename="R0_imag" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <divide name="ior_imag" type="color3">
+      <input name="in1" type="color3" nodename="two_R0_imag" />
+      <input name="in2" type="color3" nodename="ior_denom" />
+    </divide>
+    <output name="ior" type="color3" nodename="ior_real" />
+    <output name="extinction" type="color3" nodename="ior_imag" />
   </nodegraph>
 
   <!--
