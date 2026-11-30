@@ -616,6 +616,8 @@ Given the angle cosine $\mu_i$ of rays incident to the base, the angle cosine $\
 \end{equation}
 This refraction direction remains unmodified by **`specular_weight`** (only the Fresnel factors change).
 
+In the presence of a coat, $\mu_i$ here is the angle cosine of the ray inside the coat, incident to the base. Since by Snell's law $n_a \sin\theta_a = n_c \sin\theta_c = n_b \sin\theta_b$ across parallel interfaces (with $n_a$, $n_c$, $n_b$ the ambient, coat and base IORs), the coat does not change the *net* refraction direction between the ambient medium and the dielectric interior. So in an implementation which does not explicitly refract rays through the coat (e.g. where the base BSDF is evaluated with the incident direction in the ambient medium), the refraction direction should be computed from the ratio $n_b/n_a$ of **`specular_ior`** to the ambient IOR. The coat-adjusted ratio of Equation [specular_ior_ratio] (including the modification of it described in the coat [TIR](index.html#model/coat/totalinternalreflection) section) determines only the Fresnel factors.
+
 ![Figure [dielectric_fresnel]: Fresnel factors for rays entering (left) and exiting (right) the base dielectric.](images/dielectric_fresnel.svg width="95%" align="center")
 
 Now the modification of the Fresnel factors due to **`specular_weight`** of this standard physical setup is as follows. The transmitted-incident IOR ratio $\eta_\mathrm{ti}$ is modified to $\eta^\prime_\mathrm{ti}$, in such a way as to scale the Fresnel factor at normal incidence by multiplying by $\xi_s$ = **`specular_weight`** (with $\xi_s \in [0,1]$):
@@ -996,9 +998,9 @@ The IOR $n_c = \mathtt{coat\_ior}$ of the coat medium $V_\mathrm{coat}$ will alt
 \begin{equation} \label{specular_ior_ratio}
 \eta = \mathrm{lerp}(n_b/n_a, n_b/n_c, \mathtt{C}) \ .
 \end{equation}
-This ratio then determines the specular Fresnel factor, as in Equation [modulated_ior]. This adjustment to the effective IOR ratio occurs *before* any modulation due to the $\mathtt{specular\_weight}$. As discussed in the coat [TIR](index.html#model/coat/totalinternalreflection) section, evaluation of the specular Fresnel factor may need to be further modified to model the refraction of the ray inside the coat.
+This ratio then determines the specular Fresnel factor, as in Equation [modulated_ior], but not the net refraction direction of rays transmitted into the base, which is unaffected by the coat (as described in the Dielectric base section). This adjustment to the effective IOR ratio occurs *before* any modulation due to the $\mathtt{specular\_weight}$. As discussed in the coat [TIR](index.html#model/coat/totalinternalreflection) section, evaluation of the specular Fresnel factor may need to be further modified to model the refraction of the ray inside the coat.
 
-The absorption of the medium $V_\mathrm{coat}$ is parametrized by **`coat_color`**, which is assumed to specify the _square_ of the transmittance $\mathbf{T}_\mathrm{coat}$ of the coat at normal incidence (i.e. $\mathbf{T}^2_\mathrm{coat}$ = **`coat_color`** in the notation of Equation [non-reciprocal-albedo-scaling-with-T]). Thus the observed tint color of the underlying base due to absorption in the coat is approximately given by **`coat_color`** due to the absorption along the incident and outgoing rays (note that the specular reflection from the coat itself is _not_ tinted).
+The absorption of the medium $V_\mathrm{coat}$ is parametrized by **`coat_color`**, which is assumed to specify the _square_ of the transmittance $\mathbf{T}_\mathrm{coat}$ of the coat at normal incidence (i.e. $\mathbf{T}^2_\mathrm{coat}$ = **`coat_color`** in the notation of Equation [non-reciprocal-albedo-scaling-with-T]). Thus the observed tint color of the underlying base due to absorption in the coat is approximately given by **`coat_color`** due to the absorption along the incident and outgoing rays (note that the specular reflection from the coat itself is _not_ tinted). Light transmitted through the coat into or out of the interior of the base crosses the coat only once, so is instead attenuated by $\mathbf{T}_\mathrm{coat} = \sqrt{\mathtt{coat\_color}}$ on each crossing.
 
 In the full light transport within the coat, various physical effects [^porosity] occur which we assume are accounted for in the ground truth appearance.
 
@@ -1041,7 +1043,7 @@ We then require that the *effect* of $\delta$ = **`coat_darkening`** is to multi
 \begin{equation} \label{undarkened_coat_albedo_scaling}
 \mathbf{B}(\delta) = \mathrm{lerp}\biggl(\frac{\mathbf{T}_\mathrm{coat}^2 \mathbf{E}_b}{\mathbf{E}^\prime_c}, 1, \delta \biggr)
 \end{equation}
-where $\mathbf{T}_\mathrm{coat}$ is the coat absorption transmittance, and $\mathbf{E}_b$ represents the normal-incidence albedo of the entire base beneath the coat (which can be approximated as the normal-incidence albedos of the individual slabs of the base, blended according to their mix weights).
+where $\mathbf{T}_\mathrm{coat}$ is the coat absorption transmittance, and $\mathbf{E}_b$ represents the normal-incidence albedo of the entire base beneath the coat (which can be approximated as the normal-incidence albedos of the individual slabs of the base, blended according to their mix weights). Only the light reflected from the base back into the coat counts in this albedo, so for the translucent-base slab it is approximately the reflectance $\xi_s F_s$ of its dielectric interface (see Equation [unmodulated_fresnel] and Equation [modulated_ior]), since the light transmitted into the interior does not return locally.
 
 This is a straightforward implementation of the requirement for the albedo of the "un-darkened" coat to be equal to the usual albedo scaling formula of Equation [non-reciprocal-albedo-scaling-with-T] (which involves no color shift other than that due to the absorption, and the combination with the Fresnel factor), i.e.
 \begin{equation} \label{undarkened_coat_albedo}
@@ -1081,7 +1083,7 @@ The base dielectric roughness $r_d$ can reasonably be estimated as a mix between
 \begin{equation} \label{dielectric_roughness_estimate}
 r_d = \mathrm{lerp}(1, r, \xi_s F_s)
 \end{equation}
-while the metallic roughness can be taken to be $r_m = r$. (Note that in this formula for $r_d$, a clamp must be applied to ensure that $\xi_s F_s \in [0, 1]$).
+while the metallic roughness can be taken to be $r_m = r$. (Note that in this formula for $r_d$, a clamp must be applied to ensure that $\xi_s F_s \in [0, 1]$). The translucent-base slab has no such underlying rough base, so for it $r_d = r$, blended with the opaque-base estimate according to $\mathtt{T}$ = **`transmission_weight`**.
 
 Incorporating the absorption coefficient is more complicated, but a rough approximation at normal incidence is to replace
 \begin{equation} \label{general_darkening_formula_with_absorption}
@@ -1093,13 +1095,15 @@ We can thus approximate $\mathbf{E}^\prime_c \approx \mathbf{E}_b \mathbf{T}^2_\
 \mathbf{B}(\delta) = \mathrm{lerp}\biggl(\frac{1}{\mathbf{\Delta}}, 1, \delta\biggr) \ .
 \end{equation}
 
-Given the general formula Equation [general_darkening_formula_with_absorption] for the darkening, a reasonable approximate scheme -- assuming no other compensation is made to approximate the effect -- is to multiply the base BSDF by the uniform _modulated darkening factor_ (depending on the darkening parameter $\delta$ = **`coat_darkening`**):
+Given the general formula Equation [general_darkening_formula_with_absorption] for the darkening, a reasonable approximate scheme -- assuming no other compensation is made to approximate the effect -- is to multiply the base BRDF (i.e. the light reflected from the base back up through the coat) by the uniform _modulated darkening factor_ (depending on the darkening parameter $\delta$ = **`coat_darkening`**):
 \begin{equation} \label{modulated_darkening_factor}
 \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat} = \mathrm{lerp}\left(1, \mathbf{\Delta}, \delta\right) \,\mathbf{T}^2_\mathrm{coat}
 \end{equation}
 with $\mathbf{\Delta}$ evaluated via Equation [general_darkening_formula_with_absorption] with internal diffuse reflection coefficient, accounting for base roughness, given by Equation [internal_diffuse_reflection_coefficient_for_general_base].
 
-In the absense of the coat the physical darkening does not occur, which may be modelled by having the base darkening factor be $\mathrm{lerp}(1, \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat}, \mathtt{C})$ where $\mathtt{C}$ = **`coat_weight`** is the presence weight of the coat.
+This factor should not be applied to the BTDF of the translucent base, i.e. the light transmitted through the coat into or out of the dielectric interior. That light crosses the coat only once, so is attenuated by just $\mathbf{T}_\mathrm{coat}$ on each crossing (giving $\mathbf{T}^2_\mathrm{coat}$ overall for a ray passing into and back out of a coated object). It is also not subject to the darkening, which accounts for absorption by the base on the repeated internal reflections of the light it reflects. (Applying the darkening factor to the BTDF would remove energy from a clear-coated non-absorbing glass, failing the white furnace test).
+
+In the absense of the coat the physical darkening does not occur, which may be modelled by having the base darkening factor be $\mathrm{lerp}(1, \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat}, \mathtt{C})$ where $\mathtt{C}$ = **`coat_weight`** is the presence weight of the coat (and the BTDF factor $\mathrm{lerp}(1, \mathbf{T}_\mathrm{coat}, \mathtt{C})$).
 
 
 
@@ -1113,7 +1117,7 @@ where $\mu^t_i$ is the angle cosine of the incident ray refracted into the coat,
 \begin{equation}
 \mu^t_i =\sqrt{1 - \frac{1 - \mu^2_i}{\eta^2_c}}
 \end{equation}
-and similarly for $\mu^t_o$. Note that at normal incidence, this factor reduces to $\mathbf{T}^2_\mathrm{coat}$ which we defined to equal **`coat_color`**. [^absorption_effect_on_K]
+and similarly for $\mu^t_o$. Note that at normal incidence, this factor reduces to $\mathbf{T}^2_\mathrm{coat}$ which we defined to equal **`coat_color`**. [^absorption_effect_on_K] For light transmitted through the coat into or out of the translucent base, which crosses the coat once, the corresponding factor is $\mathbf{T}_\mathrm{coat}^{1/\mu^t}$, with $\mu^t$ the angle cosine of the ray in the coat.
 
 ![Figure [coat_view_dependent_absorption_color]: The color of an absorbing coat becomes darker and more saturated at grazing angles.](images/coat_view_dependent_absorption_color.png width="75%")
 
@@ -1149,7 +1153,7 @@ We suggest as a reasonable practical approximation (following [#Kutz2021]) to si
    \eta_\mathrm{bc}           & \quad\mathrm{if} \;\; n_c \le n_b \ .
 \end{cases}
 \end{equation}
-This eliminates the TIR, while plausibly maintaining the specular reflection. Then to account for partial coat coverage, this modified $\eta_\mathrm{bc}$ is used in place of the $n_b/n_c$ term in Equation [specular_ior_ratio].
+This eliminates the TIR, while plausibly maintaining the specular reflection. Then to account for partial coat coverage, this modified $\eta_\mathrm{bc}$ is used in place of the $n_b/n_c$ term in Equation [specular_ior_ratio]. Note that the modified ratio is only a device for computing the Fresnel factor of the base. The refraction direction of rays transmitted into the base is still determined by $\eta_\mathrm{ba} = n_b/n_a$, as described in the Dielectric base section.
 
 An alternative approach is to explicitly modify the refraction angle cosine of the incident direction to the base. Assuming for simplicity that in the local space of the base microfacet the overlying coat microfacet has matching micronormal, the angle cosine $\mu_c$ to the base micronormal is given by refraction of the incident angle cosine $\mu_i$ as follows:
 \begin{equation} \label{refracted_coat_dir}
@@ -1447,6 +1451,7 @@ Next, the coat is layered on top of the base substrate with the coverage weight 
 \begin{equation}
 f_\mathrm{coated-base} = \mathtt{C} \,\color{darkblue}{f_\mathrm{coat}} +  \mathrm{lerp}\left(1,  \mathbf{T}^2_\mathrm{coat} (1 - E[\color{darkblue}{f_\mathrm{coat}}]), \mathtt{C}\right) f_\textrm{base-substrate} \ .
 \end{equation}
+Here the factor $\mathbf{T}^2_\mathrm{coat}$ accounts for the two crossings of the coat by light reflected from the base. The component of $\color{darkblue}{f^T_\textrm{specular}}$ which transmits light through the coat into or out of the interior crosses the coat only once, so should be attenuated by $\mathbf{T}_\mathrm{coat}$ instead, as for the emission lobe below (and the coat darkening factor, if applied, should be omitted for it, as described in the coat Darkening section).
 
 Similarly, the fuzz layer is applied with coverage weight $\mathtt{F}$ (with albedo-scaling adjusted to account for the gray transmission, according to Equation [fuzz-layering-approx]), producing (where $\color{darkblue}{\smash[t]{\bar{f}}_{\!\mathrm{fuzz}}}$ is the fuzz BRDF with the tint color set to white):
 \begin{equation}
