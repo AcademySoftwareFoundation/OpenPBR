@@ -527,7 +527,7 @@ The metallic base is thus represented as a separate bulk slab which consists of 
 S_\mathrm{metal} = \mathrm{Slab}(f_\mathrm{conductor}) \ .
 \end{equation}
 
-The conductor Fresnel reflection curve is parametrized by the colors at normal and near-grazing incidence (**`base_color`** and **`specular_color`** respectively, scaled by the corresponding weights). This allows for art-directable variation in reflectivity toward the grazing edges by directly specifying the (texturable) colors at normal and grazing incidence to simulate the dip in reflectivity observed in real metals, or just for artistic effect [#Hoffman2019] (within the range of edge colors that a physical conductor can produce, as described below). Note that these two color parameters are also used for the non-metallic (i.e. dielectric) specular and diffuse BRDFs, as discussed above.
+The conductor Fresnel reflection curve is parametrized by the colors at normal and near-grazing incidence (**`base_color`** and **`specular_color`** respectively, scaled by the corresponding weights). This allows for art-directable variation in reflectivity toward the grazing edges by directly specifying the (texturable) colors at normal and grazing incidence to simulate the dip in reflectivity observed in real metals, or just for artistic effect [#Hoffman2019], even beyond the range of a physical conductor (as described below). Note that these two color parameters are also used for the non-metallic (i.e. dielectric) specular and diffuse BRDFs, as discussed above.
 
 As noted previously, this non-transmissive metallic base is blended as a statistical mixture with the dielectric-base according to the **`base_metalness`** parameter:
 \begin{eqnarray}
@@ -540,14 +540,15 @@ The metallic Fresnel factor $\mathbf{F}_{\mathrm{metal}}(\mu)$ is that of a smoo
 F_\mathrm{conductor}(\mu;\, \tilde{n}) = \frac{1}{2} \left( \left| \frac{\mu - \tilde{n} \mu_t}{\mu + \tilde{n} \mu_t} \right|^2 + \left| \frac{\tilde{n} \mu - \mu_t}{\tilde{n} \mu + \mu_t} \right|^2 \right) \ , \quad \mathrm{with} \quad \mu_t = \sqrt{1 - (1 - \mu^2)/\tilde{n}^2} \ .
 \end{equation}
 
-The complex IOR of the metal is not itself a parameter. It is determined by the two metal colors, and then modulated by **`specular_weight`**, as follows:
+The complex IOR of the metal is not itself a parameter. The metallic Fresnel factor is determined by the two metal colors and **`specular_weight`**, as follows:
 
-  1. The parameters are the reflectivity at normal incidence $\mathbf{F}_0$, and the edge tint $\mathbf{C}_s$ (equation [metal_colors]).
-  2. These define the reflectivity $\mathbf{F}_{82}$ at a grazing angle of about $82^\circ$, as the fraction $\mathbf{C}_s$ of the Schlick approximation's reflectivity there (equation [metal_edge]).
-  3. The complex IOR $\tilde{\mathbf{n}}$ then follows uniquely, in each color channel, as that of the conductor with these two reflectivities (equation [metal_ior]).
+  1. The two colors give the reflectivity $\mathbf{F}_0$ at normal incidence, and the reflectivity $\mathbf{F}_{82}$ at a grazing angle of about $82^\circ$ via the Schlick approximation (equation [metal_colors] and equation [metal_edge]).
+  2. In each color channel, the metal is the physical conductor whose Fresnel factor passes through both reflectivities (equation [metal_ior]), with a complex IOR $\tilde{\mathbf{n}}$ given by a simple closed-form inversion (equation [metal_R0]).
+  3. If $\mathbf{F}_{82}$ is too low for any conductor, the conductor's Fresnel factor is multiplied by a residual edge tint, which brings it down to $\mathbf{F}_{82}$ (equation [metal_residual]).
   4. The **`specular_weight`** modulates $\tilde{\mathbf{n}}$ in the same way as the IOR of the dielectric base (equation [modulated_metal_ior]).
+  5. The metallic Fresnel factor is the residual edge tint times the Fresnel factor of the modulated conductor, including any thin film on it (equation [metal_fresnel]).
 
-The colors $\mathbf{F}_0$ and $\mathbf{C}_s$ are given by **`base_weight`** * **`base_color`** and **`specular_color`** respectively: [^component_wise]
+**Metal colors.** The colors $\mathbf{F}_0$ and $\mathbf{C}_s$ are given by **`base_weight`** * **`base_color`** and **`specular_color`** respectively: [^component_wise]
 \begin{equation} \label{metal_colors}
 \mathbf{F}_0 = \mathtt{base\_weight} \, \mathtt{base\_color} \ , \quad \mathbf{C}_s = \mathtt{specular\_color} \ .
 \end{equation}
@@ -555,7 +556,8 @@ Following [#Hoffman2019], the edge tint $\mathbf{C}_s$ specifies the reflectivit
 \begin{equation} \label{metal_edge}
 \mathbf{F}_{82} = \mathbf{C}_s \, \mathbf{F}_\mathrm{Schlick}(\bar{\mu}) \ .
 \end{equation}
-In each channel, there is exactly one conductor which reproduces both reflectivities (if $C_s$ is not below the minimum described below), and the complex IOR $\tilde{n}$ of the metal is that of this conductor:
+
+**Physical conductor.** In each channel, there is exactly one conductor which reproduces both reflectivities (if $C_s$ is not below the minimum described below), and the complex IOR $\tilde{n}$ of the metal is that of this conductor:
 \begin{equation} \label{metal_ior}
 F_\mathrm{conductor}(1;\, \tilde{n}) = F_0 \ , \quad F_\mathrm{conductor}(\bar{\mu};\, \tilde{n}) = F_{82} \ .
 \end{equation}
@@ -563,27 +565,46 @@ It is convenient to work with the reflection amplitude at normal incidence, $R_0
 \begin{equation} \label{metal_R0}
 R_0 = x + i \sqrt{F_0 - x^2} \ , \quad x = \min\left(\sqrt{F_0}, \ \frac{\sqrt{c\,(c - 7\gamma)}}{24} \right) , \quad c = 16 + 9 F_0 \ , \quad \gamma = \frac{1 - F_0}{1 - F_{82}} \ .
 \end{equation}
-Here $c$ is a coefficient between $16$ and $25$, and $\gamma$ is the ratio of the fractions of the light absorbed by the metal at normal incidence and at $\bar{\mu}$ (since the metal is opaque, it absorbs the fraction $1 - F$). The default (white) **`specular_color`** gives $\gamma \approx 1.86$ for any $F_0$, and darker edge tints give smaller $\gamma$. Since $C_s \le 1$, $\gamma$ is always less than $2$, so the square root is real. (At $F_0 = F_{82} = 1$, a perfect mirror, $\gamma$ is undefined, and implementations can clamp $F_0$ slightly below $1$.) The lowest reflectivity at $\bar{\mu}$ that any material with this $F_0$ can have is that of the dielectric ($k = 0$) with $R_0 = \sqrt{F_0}$, i.e. $n = (1 + \sqrt{F_0})/(1 - \sqrt{F_0})$. If $F_{82}$ is lower than this, no conductor matches it, and the $\min$ selects this dielectric, the closest match. This only occurs if $C_s$ is below a minimum value, which is between about $0.6$ and $0.97$ for $F_0$ between $0.3$ and $0.99$, below the range of real metals.
+Here $c$ is a coefficient between $16$ and $25$, and $\gamma$ is the ratio of the fractions of the light absorbed by the metal at normal incidence and at $\bar{\mu}$ (since the metal is opaque, it absorbs the fraction $1 - F$). The default (white) **`specular_color`** gives $\gamma \approx 1.86$ for any $F_0$, and darker edge tints give smaller $\gamma$. Since $C_s \le 1$, $\gamma$ is always less than $2$, so the square root is real. (At $F_0 = F_{82} = 1$, a perfect mirror, $\gamma$ is undefined, and implementations can clamp $F_0$ slightly below $1$.) If no conductor reaches $F_{82}$ (as described next), the $\min$ selects the closest one, the dielectric ($k = 0$) with $R_0 = \sqrt{F_0}$.
 
-The **`specular_weight`** $\xi_s$ then modulates the complex IOR in the same way as the IOR of the dielectric base (equation [modulated_ior]). It scales the reflectivity at normal incidence to $\xi_s F_0$, capped at $1$, while keeping the phase of $R_0$:
+**Edge tints beyond a conductor.** No conductor can have an arbitrarily dark edge. For a given $F_0$, the lowest reflectivity at $\bar{\mu}$ that any material can have is that of this dielectric, whose IOR is $n_0 = (1 + \sqrt{F_0})/(1 - \sqrt{F_0})$. So the darkest edge tint that a conductor can produce is
+\begin{equation} \label{metal_min_tint}
+C_s^\mathrm{min} = F_\mathrm{conductor}(\bar{\mu};\, n_0) \, / \, F_\mathrm{Schlick}(\bar{\mu}) \ ,
+\end{equation}
+which is between about $0.6$ and $0.97$ for $F_0$ between $0.3$ and $0.99$, below the range of real metals. For a darker edge tint $C_s < C_s^\mathrm{min}$, the conductor's edge reflectivity is $C_s^\mathrm{min} F_\mathrm{Schlick}(\bar{\mu})$, brighter than the requested $F_{82} = C_s F_\mathrm{Schlick}(\bar{\mu})$.
+
+To reach $F_{82}$ anyway, the conductor's Fresnel factor is multiplied by a *residual edge tint* $\mathbf{F}_\mathrm{res}(\mu)$. This should only darken the edge: it should be one at normal incidence, to keep $\mathbf{F}_0$, and at grazing incidence, where every Fresnel factor rises to one, and dip to exactly $\mathbf{C}_s / \mathbf{C}_s^\mathrm{min}$ at $\bar{\mu}$. Any smooth dip with these properties would do. We use the term $\mu (1 - \mu)^6$ of [#Hoffman2019], which is zero at normal and grazing incidence and peaks at exactly $\bar{\mu}$, because it is the correction term of the F82-tint model [#Kutz2021] used in earlier versions of this specification, so that these edge tints keep their familiar shape:
+\begin{equation} \label{metal_residual}
+\mathbf{F}_\mathrm{res}(\mu) = \mathbf{1} - (\mathbf{1} - \mathbf{C}_\mathrm{res}) \, \frac{\mu (1 - \mu)^6}{\bar{\mu} (1 - \bar{\mu})^6} \ , \quad \mathbf{C}_\mathrm{res} = \min\left(\mathbf{1}, \ \mathbf{C}_s / \mathbf{C}_s^\mathrm{min}\right) \ .
+\end{equation}
+This lies between $\mathbf{C}_\mathrm{res}$ and one, and is one if the conductor reaches $F_{82}$.
+
+**Specular weight.** The **`specular_weight`** $\xi_s$ then modulates the complex IOR in the same way as the IOR of the dielectric base (equation [modulated_ior]). It scales the reflectivity at normal incidence to $\xi_s F_0$, capped at $1$, while keeping the phase of $R_0$:
 \begin{equation} \label{modulated_metal_ior}
 \tilde{n}^\prime = \frac{1 + \epsilon}{1 - \epsilon} \quad \mathrm{with} \quad \epsilon = \frac{R_0}{|R_0|} \sqrt{\min(\xi_s F_0, 1)}
 \end{equation}
-(and $\epsilon = 0$ if $F_0 = 0$). This is equation [modulated_ior] with the sign of the (real) amplitude of the dielectric replaced by the phase of $R_0$, and for $\xi_s F_0 \le 1$ it is simply $\epsilon = \sqrt{\xi_s}\, R_0$. The modulated metal is thus always a physical conductor, and as $\xi_s \rightarrow 0$ it fades out by becoming index-matched to the surrounding medium ($\tilde{\mathbf{n}}^\prime \rightarrow 1$), as the dielectric does, so that a [thin film](index.html#model/thin-filmiridescence) on the metal becomes a free-standing film. The final metallic Fresnel factor is that of the modulated conductor: [^avg_fresnel_metal]
+(and $\epsilon = 0$ if $F_0 = 0$). This is equation [modulated_ior] with the sign of the (real) amplitude of the dielectric replaced by the phase of $R_0$, and for $\xi_s F_0 \le 1$ it is simply $\epsilon = \sqrt{\xi_s}\, R_0$. The modulated conductor is thus always physical, and as $\xi_s \rightarrow 0$ it fades out by becoming index-matched to the surrounding medium ($\tilde{\mathbf{n}}^\prime \rightarrow 1$), as the dielectric does, so that a [thin film](index.html#model/thin-filmiridescence) on the metal becomes a free-standing film.
+
+**Final Fresnel factor.** The metallic Fresnel factor is the residual edge tint times the Fresnel factor $\mathbf{F}_\mathrm{phys}$ of the modulated (physical) conductor: [^avg_fresnel_metal]
 \begin{equation} \label{metal_fresnel}
-\mathbf{F}_{\mathrm{metal}}(\mu) = F_\mathrm{conductor}(\mu;\, \tilde{\mathbf{n}}^\prime) \ .
+\mathbf{F}_{\mathrm{metal}}(\mu) = \mathbf{F}_\mathrm{res}(\mu) \, \mathbf{F}_\mathrm{phys}(\mu) \ .
 \end{equation}
-At $\xi_s = 1$, this passes through both colors, $\mathbf{F}_0$ at normal incidence and $\mathbf{F}_{82}$ at $\bar{\mu}$ (exactly for the solution of equation [metal_ior], and for the closed form of equation [metal_R0] exactly at normal incidence and closely at $\bar{\mu}$). [^f82_tint_model] As for the dielectric, the reflectivity of the modulated metal still rises to one at grazing incidence, so this is not an even scaling of the whole Fresnel curve.
+Without a thin film, $\mathbf{F}_\mathrm{phys}(\mu) = F_\mathrm{conductor}(\mu;\, \tilde{\mathbf{n}}^\prime)$. With a [thin film](index.html#model/thin-filmiridescence) on the metal, $\mathbf{F}_\mathrm{phys}$ is the Fresnel factor of the film-covered conductor (equation [thin_film_fresnel]), computed as usual with the complex IOR $\tilde{\mathbf{n}}^\prime$ (which gives the amplitude and phase of the reflection beneath the film). The residual edge tint is applied afterwards, and is not part of the film calculation. (With a film, the metal no longer passes exactly through $\mathbf{F}_0$ and $\mathbf{F}_{82}$, since the film changes the reflectance at every angle, as it would for a real metal.)
 
-For $\xi_s > 1$, the reflectivity at normal incidence rises until $\xi_s F_0$ reaches $1$, where $|\epsilon| = 1$ and the metal becomes a perfect mirror, which reflects all light at every angle. So as $\xi_s \rightarrow \infty$ the metal tends to a perfect (white) mirror, as the dielectric does, for non-zero **`base_color`** (a channel which is zero in **`base_color`** remains zero for any $\xi_s$).
+If the conductor reaches $\mathbf{F}_{82}$, as for all real metals, then $\mathbf{F}_\mathrm{res} = \mathbf{1}$, and the metal is exactly a physical conductor, with or without a film. Otherwise the metal is not physical: no complex IOR has this Fresnel factor, and $\tilde{\mathbf{n}}^\prime$ only describes the conductor part. It is still energy-conserving and reciprocal, since $\mathbf{F}_\mathrm{res} \le \mathbf{1}$ and depends only on the microfacet angle.
 
-For real metals, this Fresnel factor reproduces the measured curve very closely in each channel, since a real metal is a conductor with exactly these two reflectivities at each wavelength. It also makes the metal a well-defined physical substrate for the thin film, whose reflectance depends on the amplitude and phase of the reflection from the metal.
+In practice, the metallic Fresnel factor is fully determined by the two colors, **`specular_weight`** and the film parameters, so it can be evaluated as a single function of these, which computes $\tilde{\mathbf{n}}^\prime$ and $\mathbf{C}_\mathrm{res}$ internally. This function must be used wherever the metallic Fresnel factor is needed, in every lobe of the metallic BRDF. Like the tint of **`specular_color`** on the dielectric, the residual edge tint does not depend on **`specular_weight`**.
 
-In a spectral renderer, the two colors are converted to reflectance spectra $F_0(\lambda)$ and $F_{82}(\lambda)$, using any suitable spectral uplifting, and equation [metal_ior], equation [modulated_metal_ior] and equation [metal_fresnel] are applied at each wavelength. Since reflectivities average linearly over the spectrum, this reproduces both colors at normal incidence and at $\bar{\mu}$. Applying the equations per RGB channel instead is an approximation to this spectral result away from normal incidence (most noticeably under a thin film).
+**Properties.** The metallic Fresnel factor behaves as follows:
 
-At the default **`specular_color`**, the edge reflectivity is that of the Schlick approximation, and the metallic Fresnel factor is then very close to the regular Schlick reflectivity (within $0.005$ at the default **`base_color`**). Note that the edge reflectivity at $\bar{\mu}$ cannot be brighter than the standard Schlick term, but this is generally true in real metals. We consider this a benefit of this parametrization, as it makes it impossible to produce physically implausible metals with excessively bright edges.
+  - *The two colors.* At $\xi_s = 1$, and without a film, the metal passes through both colors for any edge tint: $\mathbf{F}_0$ at normal incidence and $\mathbf{F}_{82}$ at $\bar{\mu}$ (exactly for the solution of equation [metal_ior], and for the closed form of equation [metal_R0] exactly at normal incidence and closely at $\bar{\mu}$). [^f82_tint_model]
+  - *Specular weight.* As for the dielectric, the reflectivity of the modulated metal still rises to one at grazing incidence, so **`specular_weight`** does not scale the whole Fresnel curve evenly. For $\xi_s > 1$, the reflectivity at normal incidence rises until $\xi_s F_0$ reaches $1$, where $|\epsilon| = 1$ and the conductor becomes a perfect mirror, which reflects all light at every angle. So as $\xi_s \rightarrow \infty$ the metal tends to a perfect (white) mirror times any residual edge tint, as the dielectric does, except in channels where **`base_color`** is zero, which remain zero for any $\xi_s$.
+  - *Default edge tint.* At the default **`specular_color`**, the edge reflectivity is that of the Schlick approximation, and the metallic Fresnel factor is very close to the regular Schlick reflectivity (within $0.005$ at the default **`base_color`**). The edge reflectivity at $\bar{\mu}$ cannot be brighter than the Schlick term, which is generally true of real metals. We consider this a benefit of this parametrization, as it makes it impossible to produce physically implausible metals with excessively bright edges.
+  - *Real metals.* For real metals, the metallic Fresnel factor reproduces the measured curve very closely in each channel, since a real metal is a conductor with exactly these two reflectivities at each wavelength (so there is no residual edge tint). The conductor is also a well-defined physical substrate for the thin film, whose reflectance depends on the amplitude and phase of the reflection from the conductor.
 
-The **`specular_retroreflectivity`** mixes the metallic BRDF with the [retroreflective](index.html#model/microfacetmodel/retroreflectivity) modification of the microfacet model.
+**Spectral rendering.** In a spectral renderer, the two colors are converted to reflectance spectra $F_0(\lambda)$ and $F_{82}(\lambda)$, using any suitable spectral uplifting, and equation [metal_ior], equation [modulated_metal_ior], equation [metal_residual] and equation [metal_fresnel] are applied at each wavelength. Since reflectivities average linearly over the spectrum, this reproduces both colors at normal incidence and at $\bar{\mu}$. Applying the equations per RGB channel instead is an approximation to this spectral result away from normal incidence (most noticeably under a thin film).
+
+**Retroreflectivity.** The **`specular_retroreflectivity`** mixes the metallic BRDF with the [retroreflective](index.html#model/microfacetmodel/retroreflectivity) modification of the microfacet model.
 
 Metal params                        | Label             | Type     | Range           | Norm          | Default             | Description
 ------------------------------------|-------------------|----------|:---------------:|:-------------:|:-------------------:|----------------------------------------------
@@ -963,7 +984,7 @@ Regardless of which approach is used, several considerations apply:
 
    - In the case of a dielectric base, the thin film should also generate color fringes in the transmission lobe. This is important, for example, when rendering soap bubbles (see [#Belcour2017]).
 
-   - In the case of a metallic base, the film sits on the conductor with the modulated complex IOR $\tilde{\mathbf{n}}^\prime$ of equation [modulated_metal_ior], described in the [Metal](index.html#model/basesubstrate/metallicbase) section.
+   - In the case of a metallic base, the film sits on the conductor with the modulated complex IOR $\tilde{\mathbf{n}}^\prime$ of equation [modulated_metal_ior], and any residual edge tint (equation [metal_residual]) is applied to the result afterwards, as described in the [Metal](index.html#model/basesubstrate/metallicbase) section.
 
    - Because the thin film is non-absorbing and interference-based, it only redistributes the probabilities of reflection and transmission; therefore, it should not violate energy conservation.
 
@@ -978,7 +999,7 @@ In both cases, as the film thickness goes to zero $\mathbf{R}_\mathrm{film}$ red
 \begin{equation} \label{thin_film_fresnel}
 \mathbf{F}(\mu) = (1 - T) \, \mathbf{F}_\textrm{no film}(\mu) + T \, \mathbf{R}_\mathrm{film}(\mu) \ ,
 \end{equation}
-where $\mathbf{F}_\textrm{no film}$ is the Fresnel factor of the base without the film (for the metal, $\mathbf{F}_\mathrm{metal}$). So the film remains present even when $\xi_s = 0$.
+where $\mathbf{F}_\textrm{no film}$ is the Fresnel factor of the base without the film (for the metal, that of the conductor, $F_\mathrm{conductor}(\mu;\, \tilde{\mathbf{n}}^\prime)$). So the film remains present even when $\xi_s = 0$. For the metal, this blend is the Fresnel factor $\mathbf{F}_\mathrm{phys}$ of equation [metal_fresnel], which is then multiplied by any residual edge tint.
 
 ![Figure [ior_configs]: Schematic of all 8 possible IOR configurations, including those involving the thin-film.](images/IOR_configs.svg width="95%" align="center")
 
@@ -1778,7 +1799,7 @@ References
 \end{equation}
 where $\mathbf{F}^\prime_0 = \min(\xi_s \mathbf{F}_0, 1)$, and $\mathbf{F}^\prime_\mathrm{Schlick}$ is the Schlick approximation with reflectivity $\mathbf{F}^\prime_0$ at normal incidence. If both $\mathbf{F}_0$ and $\mathbf{C}_s$ are white and $\xi_s = 1$, then the metal is a perfect mirror and $\mathbf{E}_\mathrm{avg} = \mathbf{1}$, thus the metal satisfies the furnace test in this case.
 
-[^f82_tint_model]: At $\xi_s = 1$, the metal is close in appearance to the "F82-tint" model of [#Kutz2021] (extending [#Hoffman2019]) used in earlier versions of this specification, which passes through the same two reflectivities by adding a correction term to the Schlick approximation. For real metals the two differ by about $0.005$ to $0.05$ in reflectivity, most of all close to grazing incidence.
+[^f82_tint_model]: At $\xi_s = 1$, the metal is close in appearance to the "F82-tint" model of [#Kutz2021] (extending [#Hoffman2019]) used in earlier versions of this specification, which passes through the same two reflectivities by adding a correction term to the Schlick approximation. For real metals the two differ by about $0.005$ to $0.05$ in reflectivity, most of all close to grazing incidence. With a residual edge tint, they differ by up to about $0.07$ below $82^\circ$ for $F_0 \ge 0.5$ (and $0.14$ for lower $F_0$), and the metal is darker than F82-tint in a thin band at the silhouette.
 
 [^metal_ior_inversion]: Equation [metal_R0] is exact in the surface-impedance (Leontovich) approximation for good conductors, which sets $\mu_t \approx 1$ in equation [conductor_fresnel] [#Landau1984]. With $R_0 = x + i y$, the absorbed fraction at $\bar{\mu} = 1/7$ is then $1 - F_{82} = 7 c\,(1 - F_0)/(c^2 - 576 x^2)$, and solving for $x$ gives equation [metal_R0]. For $F_0 \ge 0.3$, the result is within about $0.01$ in reflectivity of the exact solution of equation [metal_ior], at every angle (with a median of $0.005$). If needed, the exact solution can be found by iterative refinement of the phase (for example by bisection, since the reflectivity at $\bar{\mu}$ increases monotonically with it).
 
