@@ -478,10 +478,22 @@
          <input name="in1" type="float" nodename="specular_to_coat_ior_ratio" />
          <input name="in2" type="float" nodename="coat_to_specular_ior_ratio" />
       </ifgreater>
+    <!-- A dielectric_bsdf uses a single IOR for the Fresnel factor, TIR and refraction direction, so the reflection and
+         transmission lobes of the translucent base must share the IOR of the refraction (specular_ior) to conserve
+         energy. Only the opaque base therefore uses the coat-adjusted IOR ratio for its Fresnel factor, and the
+         translucent base reflects as if uncoated. -->
+    <subtract name="one_minus_transmission_weight" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="transmission_weight_clamped" />
+    </subtract>
+    <multiply name="coat_weight_opaque_base" type="float">
+      <input name="in1" type="float" nodename="coat_weight_clamped" />
+      <input name="in2" type="float" nodename="one_minus_transmission_weight" />
+    </multiply>
     <mix name="eta_s" type="float">
       <input name="fg" type="float" nodename="specular_to_coat_ior_ratio_tir_fix" />
       <input name="bg" type="float" nodename="specular_ior_nonnegative" />
-      <input name="mix" type="float" nodename="coat_weight_clamped" />
+      <input name="mix" type="float" nodename="coat_weight_opaque_base" />
     </mix>
     <subtract name="eta_s_minus_one" type="float">
       <input name="in1" type="float" nodename="eta_s" />
@@ -536,9 +548,9 @@
       <input name="in1" type="color3" value="1.0, 1.0, 1.0" />
       <input name="in2" type="color3" nodename="transmission_color_clamped" />
     </ifgreater>
-    <!-- The refraction direction is set by specular_ior relative to the ambient medium. A (thin, parallel) coat
-         doesn't change the net refraction direction, so eta_s (coat-relative, with the TIR fix) is used only for the
-         reflection Fresnel factor (as in the Coat TIR section of spec) -->
+    <!-- The refraction direction is set by specular_ior relative to the ambient medium, since a (thin, parallel) coat
+         doesn't change the net refraction direction. The coat-adjusted eta_s is used only for the reflection Fresnel
+         factor of the opaque base (see above) -->
     <dielectric_bsdf name="dielectric_transmission" type="BSDF">
       <input name="tint" type="color3" nodename="if_transmission_tint" />
       <input name="ior" type="float" nodename="specular_ior_nonnegative" />
