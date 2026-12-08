@@ -250,7 +250,7 @@ For convenience this may also be written more concisely as a weighted layer oper
 
 This physical picture of the mix operation becomes somewhat unrealistic in some cases where the bottom-most bulk materials being blended are not obviously consistent (e.g. blending dielectric and metallic bulks), but in such cases it is understood that the implementation should do the best it can to make sense of the physics. For example the metal bulk could be considered to actually be surface metallic flakes on top of a single consistent dielectric.
 
-The implementation of the mix operation in a renderer depends on how the material model is approximated. Typically the model will be reduced to an effective BSDF per slab being mixed, in which case the mix can be implemented simply as a linear blend of those BSDFs, i.e. if slabs $S_0$, $S_1$ have BSDFs $f_0$, $f_1$ respectively, then the BSDF of $\mathrm{\mathbf{mix}}(S_0, S_1, w_1)$ can be mapped to [^lerp]
+Since the slabs are randomly distributed in mesoscopic patches, the BSDF of the mix is the linear blend of the BSDFs of the slabs, i.e. if slabs $S_0$, $S_1$ have BSDFs $f_0$, $f_1$ respectively, then the BSDF of $\mathrm{\mathbf{mix}}(S_0, S_1, w_1)$ is [^lerp]
 \begin{equation}
 f_\mathrm{mix} = (1 - w_1) f_0 + w_1 f_1 = \mathrm{lerp}(f_0, f_1, w_1) \ .
 \end{equation}
@@ -269,6 +269,8 @@ where $f_\mathrm{coat}$ is the BSDF of the coat and $\mathbf{T}^2_\mathrm{coat}$
 f_\mathrm{weighted-layer} = w_\mathrm{coat} f_\mathrm{coat} +  \mathrm{lerp}\bigl(1, \mathbf{T}^2_\mathrm{coat} (1 - E_\mathrm{coat}),  w_\mathrm{coat}\bigr) f_\mathrm{sub} \ ,
 \end{equation}
 which, for example, is the formula used in the Autodesk Standard Surface [#Georgiev2019] coat layer.
+
+In this formula $w_\mathrm{coat}$ enters only once, as the weight of the coated configuration in the blend. Any further approximation of the effect of the coat on the substrate, such as a factor modeling the darkening due to internal reflections, belongs to $f_\mathrm{layer}$, so it should multiply the substrate BSDF inside this blend rather than be blended with $w_\mathrm{coat}$ separately. Where the coat alters the substrate BSDF itself (e.g. its roughness), the blend in principle contains two different substrate BSDFs. A cheaper approximation uses a single substrate BSDF with the altered parameters interpolated according to $w_\mathrm{coat}$, which is exact when $w_\mathrm{coat}$ is 0 or 1 (see the coat [Partial coverage](index.html#model/coat/partialcoverage) section).
 
 In this fashion the abstract mix and layer operations can be mapped to a more computationally convenient approximate representation in terms of a weighted sum of BSDF lobes (see the Reduction to a mixture of lobes section for more details).
 
@@ -992,7 +994,7 @@ M_\textrm{coated-base} = \mathrm{\mathbf{layer}}(M_\textrm{base-substrate}, S_\t
 * +-------------------------------------------------+ *
 *******************************************************
 
-The IOR $n_c = \mathtt{coat\_ior}$ of the coat medium $V_\mathrm{coat}$ will alter the Fresnel factor of both the coat top interface and the underlying metal or dielectric. If there is a fractional $\mathtt{coat\_weight}$ $\mathtt{C}$, then the surrounding IOR of the base dielectric or metal varies statistically across the surface depending on whether the coat is locally present (and the fuzz layer can be assumed to have the ambient IOR $n_a$). The ratio between the specular IOR $n_b = \mathtt{specular\_ior}$ and the surrounding medium can thus reasonably be approximated as
+The IOR $n_c = \mathtt{coat\_ior}$ of the coat medium $V_\mathrm{coat}$ will alter the Fresnel factor of both the coat top interface and the underlying metal or dielectric. Where the coat is present, the ratio between the specular IOR $n_b = \mathtt{specular\_ior}$ and the surrounding medium is $n_b/n_c$, while elsewhere it is $n_b/n_a$ (the fuzz layer can be assumed to have the ambient IOR $n_a$). If there is a fractional $\mathtt{coat\_weight}$ $\mathtt{C}$, the surrounding IOR thus varies statistically across the surface. In an implementation where the coated and uncoated regions share a single base BSDF (see the [Partial coverage](index.html#model/coat/partialcoverage) section), the ratio can then reasonably be approximated as
 \begin{equation} \label{specular_ior_ratio}
 \eta = \mathrm{lerp}(n_b/n_a, n_b/n_c, \mathtt{C}) \ .
 \end{equation}
@@ -1025,6 +1027,18 @@ Coat params                     | Label      | Type     | Range           |  Nor
 <div class="shifted-caption">
     ![Figure [coat]: Coat adds a secondary specular highlight and optional absorption tint](dummy)
 </div>
+
+### Partial coverage
+
+The effects of the coat on the base described in this section (the change of the IOR ratio of the base, the absorption, the darkening, the roughening and the handling of TIR) occur only where the coat is present. The coverage weight $\mathtt{C}$ = **`coat_weight`** defines the coated base as a statistical mix of the uncoated base and the fully coated base (as described in the [Mixing](index.html#formalism/mixing) section), so $\mathtt{C}$ should enter only as the weight of this mix. If the base is evaluated separately in the two configurations, the coated one has the full effect of the coat (i.e. the formulas of this section with $\mathtt{C} = 1$), and the uncoated one none of it.
+
+An implementation may instead share a single base BSDF between the two configurations, to avoid evaluating the base twice. The effects which only scale the base BSDF are then accounted for exactly by blending their combined factor with $\mathtt{C}$, once. In the albedo-scaling form of Equation [coat_layering_formula_with_albedo_scaling], with the modulated darkening factor $\mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat} = \mathrm{lerp}(1, \mathbf{\Delta}, \delta) \,\mathbf{T}^2_\mathrm{coat}$ of Equation [modulated_darkening_factor] in place of $\mathbf{T}^2_\mathrm{coat}$, the base BSDF is thus weighted by
+\begin{equation} \label{partial_coat_base_weight}
+\mathrm{lerp}\bigl(1, \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat} (1 - E_\mathrm{coat}), \mathtt{C}\bigr) \ .
+\end{equation}
+The factors should not be blended individually, since for example $\mathrm{lerp}(1, a, \mathtt{C}) \,\mathrm{lerp}(1, b, \mathtt{C})$ differs from $\mathrm{lerp}(1, ab, \mathtt{C})$ by $-\mathtt{C}(1 - \mathtt{C})(1 - a)(1 - b)$, which makes a partially coated base too dark.
+
+The roughening changes the shape of the base BSDF lobes, so it cannot be blended exactly with a single base BSDF. It may instead be approximated by interpolating the base roughness according to $\mathtt{C}$, as in the [Roughening](index.html#model/coat/roughening) section, which is exact at $\mathtt{C} = 0$ and $\mathtt{C} = 1$. The IOR ratio of Equation [specular_ior_ratio] is interpolated in the same way. However, since the microfacet BRDF is linear in the Fresnel factor, blending the Fresnel factors of the two configurations (as in the [Total internal reflection](index.html#model/coat/totalinternalreflection) section) is closer to the exact mix.
 
 ### Darkening
 
@@ -1099,7 +1113,7 @@ Given the general formula Equation [general_darkening_formula_with_absorption] f
 \end{equation}
 with $\mathbf{\Delta}$ evaluated via Equation [general_darkening_formula_with_absorption] with internal diffuse reflection coefficient, accounting for base roughness, given by Equation [internal_diffuse_reflection_coefficient_for_general_base].
 
-In the absense of the coat the physical darkening does not occur, which may be modelled by having the base darkening factor be $\mathrm{lerp}(1, \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat}, \mathtt{C})$ where $\mathtt{C}$ = **`coat_weight`** is the presence weight of the coat.
+In the absence of the coat the physical darkening does not occur, so with a fractional $\mathtt{C}$ = **`coat_weight`** this factor applies only in the coated configuration, and is blended with $\mathtt{C}$ together with the other factors of that configuration, as in Equation [partial_coat_base_weight] of the [Partial coverage](index.html#model/coat/partialcoverage) section.
 
 
 
@@ -1443,9 +1457,9 @@ f^T_\mathrm{dielectric-base} &= \mathtt{T} \color{darkblue}{f^T_\textrm{specular
                               &= \mathrm{lerp}\left(\mathrm{lerp}(\color{darkblue}{f_\mathrm{diffuse}}, \color{darkblue}{f_\textrm{SSS}}, \mathtt{S}), \color{darkblue}{f^T_\textrm{specular}}, \mathtt{T}\right) \ .
 \end{align}
 
-Next, the coat is layered on top of the base substrate with the coverage weight $\mathtt{C}$, where the BRDF of the coat dielectric interface is taken to be $\color{darkblue}{f_\mathrm{coat}}$, with a combined transmittance $\mathbf{T}^2_\mathrm{coat}$. As in Equation [coat_layering_formula_with_albedo_scaling], this can be expressed as:
+Next, the coat is layered on top of the base substrate with the coverage weight $\mathtt{C}$, where the BRDF of the coat dielectric interface is taken to be $\color{darkblue}{f_\mathrm{coat}}$, with a combined transmittance $\mathbf{T}^2_\mathrm{coat}$ and a base darkening factor $\mathbf{B}(\delta) \,\mathbf{\Delta} = \mathrm{lerp}(1, \mathbf{\Delta}, \delta)$ (see the coat [Darkening](index.html#model/coat/darkening) section). As in Equation [coat_layering_formula_with_albedo_scaling] and Equation [partial_coat_base_weight], this can be expressed as:
 \begin{equation}
-f_\mathrm{coated-base} = \mathtt{C} \,\color{darkblue}{f_\mathrm{coat}} +  \mathrm{lerp}\left(1,  \mathbf{T}^2_\mathrm{coat} (1 - E[\color{darkblue}{f_\mathrm{coat}}]), \mathtt{C}\right) f_\textrm{base-substrate} \ .
+f_\mathrm{coated-base} = \mathtt{C} \,\color{darkblue}{f_\mathrm{coat}} +  \mathrm{lerp}\left(1,  \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat} (1 - E[\color{darkblue}{f_\mathrm{coat}}]), \mathtt{C}\right) f_\textrm{base-substrate} \ .
 \end{equation}
 
 Similarly, the fuzz layer is applied with coverage weight $\mathtt{F}$ (with albedo-scaling adjusted to account for the gray transmission, according to Equation [fuzz-layering-approx]), producing (where $\color{darkblue}{\smash[t]{\bar{f}}_{\!\mathrm{fuzz}}}$ is the fuzz BRDF with the tint color set to white):
@@ -1475,7 +1489,7 @@ To summarize, we have thus expressed the model as the following linear combinati
          \begin{aligned}
             \; f_\mathrm{PBR}               &=& \!\!\!\!\!\!\!\!\!\!                                                    &\mathrm{lerp}\left(\color{darkblue}{f_\textrm{transparent}},                              f_\mathrm{surface}          ,      \mathtt{\alpha}\right)                           \ ,   \; \nonumber \\
             \; f_\mathrm{surface}           &=& \!\!\!\!\!\!\!\!\!\!\mathtt{F} \,\color{darkblue}{f_\mathrm{fuzz}}    + &\mathrm{lerp}\left(1,                              \quad\quad\; 1 - E[\color{darkblue}{\smash[t]{\bar{f}}_{\!\mathrm{fuzz}}}]   ,    \;\mathtt{F}     \right) f_\textrm{coated-base}    \ ,   \; \nonumber \\
-            \; f_\mathrm{coated-base}       &=& \!\!\!\!\!\!\!\!\!\!\mathtt{C} \,\color{darkblue}{f_\mathrm{coat}}    + &\mathrm{lerp}\left(1,                          \mathbf{T}^2_\mathrm{coat} (1 - E[\color{darkblue}{f_\mathrm{coat}}])             ,      \mathtt{C}     \right) f_\textrm{base-substrate} \ ,   \; \nonumber \\
+            \; f_\mathrm{coated-base}       &=& \!\!\!\!\!\!\!\!\!\!\mathtt{C} \,\color{darkblue}{f_\mathrm{coat}}    + &\mathrm{lerp}\left(1,      \mathbf{B}(\delta) \,\mathbf{\Delta} \mathbf{T}^2_\mathrm{coat} (1 - E[\color{darkblue}{f_\mathrm{coat}}])             ,      \mathtt{C}     \right) f_\textrm{base-substrate} \ ,   \; \nonumber \\
             \; \color{darkblue}{L_e}        &=& \!\!\!\!\!\!\!\!\!\!                                                    &\mathrm{lerp}\left(1,                                                                        \mathbf{T}_\mathrm{coat}          ,      \mathtt{C}     \right) \mathtt{E}                \ ,   \; \nonumber \\
             \; f_\textrm{base-substrate}    &=& \!\!\!\!\!\!\!\!\!\!                                                    &\mathrm{lerp}\left(f_\textrm{dielectric-base}, \color{darkblue}{f_\mathrm{conductor}}                                 ,      \mathtt{M}     \right)                           \ ,   \; \nonumber \\
             \; f_\textrm{dielectric-base}   &=& \!\!\!\!\!\!\!\!\!\!\color{darkblue}{f^R_\textrm{specular}}           + &(1 - E[\color{darkblue}{\smash[t]{\bar{f}}^R_{\!\textrm{specular}}}]) f^T_\mathrm{dielectric-base}                                                                                                 \ ,   \; \nonumber \\
