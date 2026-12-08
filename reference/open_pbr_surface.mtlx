@@ -478,10 +478,22 @@
          <input name="in1" type="float" nodename="specular_to_coat_ior_ratio" />
          <input name="in2" type="float" nodename="coat_to_specular_ior_ratio" />
       </ifgreater>
+    <!-- A dielectric_bsdf uses a single IOR for the Fresnel factor, TIR and refraction direction, so the reflection and
+         transmission lobes of the translucent base must share the IOR of the refraction (specular_ior) to conserve
+         energy. Only the opaque base therefore uses the coat-adjusted IOR ratio for its Fresnel factor, and the
+         translucent base reflects as if uncoated. -->
+    <subtract name="one_minus_transmission_weight" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="transmission_weight_clamped" />
+    </subtract>
+    <multiply name="coat_weight_opaque_base" type="float">
+      <input name="in1" type="float" nodename="coat_weight_clamped" />
+      <input name="in2" type="float" nodename="one_minus_transmission_weight" />
+    </multiply>
     <mix name="eta_s" type="float">
       <input name="fg" type="float" nodename="specular_to_coat_ior_ratio_tir_fix" />
       <input name="bg" type="float" nodename="specular_ior_nonnegative" />
-      <input name="mix" type="float" nodename="coat_weight_clamped" />
+      <input name="mix" type="float" nodename="coat_weight_opaque_base" />
     </mix>
     <subtract name="eta_s_minus_one" type="float">
       <input name="in1" type="float" nodename="eta_s" />
@@ -536,9 +548,12 @@
       <input name="in1" type="color3" value="1.0, 1.0, 1.0" />
       <input name="in2" type="color3" nodename="transmission_color_clamped" />
     </ifgreater>
+    <!-- The refraction direction is set by specular_ior relative to the ambient medium, since a (thin, parallel) coat
+         doesn't change the net refraction direction. The coat-adjusted eta_s is used only for the reflection Fresnel
+         factor of the opaque base (see above) -->
     <dielectric_bsdf name="dielectric_transmission" type="BSDF">
       <input name="tint" type="color3" nodename="if_transmission_tint" />
-      <input name="ior" type="float" nodename="eta_s" />
+      <input name="ior" type="float" nodename="specular_ior_nonnegative" />
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
@@ -704,34 +719,125 @@
 
     <!-- Coat Layer -->
 
-    <!-- Inter-reflection darkening darkening calculation -->
-    <!-- approximate Kcoat, "internal diffuse reflection coefficient" of coat  -->
-    <subtract name="one_minus_coat_F0" type="float">
-      <input name="in1" type="float" value="1.0" />
-      <input name="in2" type="float" nodename="coat_ior_to_F0" />
-    </subtract>
-    <multiply name="coat_ior_sqr" type="float">
+    <!-- Inter-reflection darkening calculation -->
+    <!-- Internal diffuse reflection coefficient of the coat for a rough (Lambertian) base:
+           Kr = 1 - (1 - E_avg(eta_c))/eta_c^2  if eta_c >= 1,   Kr = E_avg(1/eta_c)  if eta_c < 1,
+         with the hemispherical Fresnel albedo fit (valid for eta in [1, 3]):
+           E_avg(eta) = ln((10893 eta - 1438.2) / (-774.4 eta^2 + 10212 eta + 1)) -->
+    <max name="coat_ior_safe" type="float">
       <input name="in1" type="float" nodename="coat_ior_nonnegative" />
-      <input name="in2" type="float" nodename="coat_ior_nonnegative" />
-    </multiply>
-    <divide name="one_minus_coat_F0_over_eta2" type="float">
-      <input name="in1" type="float" nodename="one_minus_coat_F0" />
-      <input name="in2" type="float" nodename="coat_ior_sqr" />
-    </divide>
-    <subtract name="Kcoat" type="float">
+      <input name="in2" type="float" value="0.0001" />
+    </max>
+    <divide name="coat_ior_inverse" type="float">
       <input name="in1" type="float" value="1.0" />
-      <input name="in2" type="float" nodename="one_minus_coat_F0_over_eta2" />
+      <input name="in2" type="float" nodename="coat_ior_safe" />
+    </divide>
+    <max name="coat_eta_above_one" type="float">
+      <input name="in1" type="float" nodename="coat_ior_safe" />
+      <input name="in2" type="float" nodename="coat_ior_inverse" />
+    </max>
+    <clamp name="coat_eta_fit" type="float">
+      <input name="in" type="float" nodename="coat_eta_above_one" />
+      <input name="low" type="float" value="1.0" />
+      <input name="high" type="float" value="3.0" />
+    </clamp>
+    <multiply name="E_avg_num_a" type="float">
+      <input name="in1" type="float" nodename="coat_eta_fit" />
+      <input name="in2" type="float" value="10893.0" />
+    </multiply>
+    <subtract name="E_avg_num" type="float">
+      <input name="in1" type="float" nodename="E_avg_num_a" />
+      <input name="in2" type="float" value="1438.2" />
     </subtract>
+    <multiply name="E_avg_den_a" type="float">
+      <input name="in1" type="float" nodename="coat_eta_fit" />
+      <input name="in2" type="float" value="-774.4" />
+    </multiply>
+    <add name="E_avg_den_b" type="float">
+      <input name="in1" type="float" nodename="E_avg_den_a" />
+      <input name="in2" type="float" value="10212.0" />
+    </add>
+    <multiply name="E_avg_den_c" type="float">
+      <input name="in1" type="float" nodename="E_avg_den_b" />
+      <input name="in2" type="float" nodename="coat_eta_fit" />
+    </multiply>
+    <add name="E_avg_den" type="float">
+      <input name="in1" type="float" nodename="E_avg_den_c" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <divide name="E_avg_ratio" type="float">
+      <input name="in1" type="float" nodename="E_avg_num" />
+      <input name="in2" type="float" nodename="E_avg_den" />
+    </divide>
+    <ln name="coat_E_avg" type="float">
+      <input name="in" type="float" nodename="E_avg_ratio" />
+    </ln>
+    <subtract name="one_minus_coat_E_avg" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="coat_E_avg" />
+    </subtract>
+    <multiply name="coat_eta_fit_sqr" type="float">
+      <input name="in1" type="float" nodename="coat_eta_fit" />
+      <input name="in2" type="float" nodename="coat_eta_fit" />
+    </multiply>
+    <divide name="one_minus_coat_E_avg_over_eta2" type="float">
+      <input name="in1" type="float" nodename="one_minus_coat_E_avg" />
+      <input name="in2" type="float" nodename="coat_eta_fit_sqr" />
+    </divide>
+    <subtract name="Kr_above_one" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="one_minus_coat_E_avg_over_eta2" />
+    </subtract>
+    <ifgreater name="Kr" type="float">
+      <input name="value1" type="float" nodename="coat_ior_safe" />
+      <input name="value2" type="float" value="1.0" />
+      <input name="in1" type="float" nodename="Kr_above_one" />
+      <input name="in2" type="float" nodename="coat_E_avg" />
+    </ifgreater>
+    <!-- For a smooth base, Ks = F(omega_o, eta_c), approximated at normal incidence by the coat F0 -->
+    <!-- Effective base roughness estimate rb, from the dielectric (rd) and metal (rm = r) roughness:
+           rd = lerp(1, r, Fs) for the opaque base (with an assumed rough underlying base),
+           rd = r for the translucent base (with no underlying base) -->
+    <mix name="rd_opaque" type="float">
+      <input name="fg" type="float" nodename="specular_roughness_clamped" />
+      <input name="bg" type="float" value="1.0" />
+      <input name="mix" type="float" nodename="scaled_specular_F0_clamped" />
+    </mix>
+    <mix name="rd" type="float">
+      <input name="fg" type="float" nodename="specular_roughness_clamped" />
+      <input name="bg" type="float" nodename="rd_opaque" />
+      <input name="mix" type="float" nodename="transmission_weight_clamped" />
+    </mix>
+    <mix name="rb" type="float">
+      <input name="fg" type="float" nodename="specular_roughness_clamped" />
+      <input name="bg" type="float" nodename="rd" />
+      <input name="mix" type="float" nodename="base_metalness_clamped" />
+    </mix>
+    <!-- Thus K = lerp(Ks, Kr, rb) -->
+    <mix name="Kcoat" type="float">
+      <input name="fg" type="float" nodename="Kr" />
+      <input name="bg" type="float" nodename="coat_ior_to_F0" />
+      <input name="mix" type="float" nodename="rb" />
+    </mix>
     <!-- Approximate base metal albedo estimate, Emetal  -->
     <multiply name="Emetal" type="color3">
       <input name="in1" type="color3" nodename="metal_F0" />
       <input name="in2" type="float" nodename="metal_weight" />
     </multiply>
-    <!-- Approximate base dielectric albedo estimate, Edielectric  -->
-    <mix name="Edielectric" type="color3">
+    <!-- Approximate base dielectric albedo estimate, Edielectric. The darkening applies only to the light
+         reflected back up through the coat, so the translucent base contributes the reflectance of its interface. -->
+    <mix name="Eopaque" type="color3">
       <input name="fg" type="color3" nodename="subsurface_color_clamped" />
       <input name="bg" type="color3" nodename="base_color_clamped" />
       <input name="mix" type="float" nodename="subsurface_weight_clamped" />
+    </mix>
+    <convert name="Etranslucent" type="color3">
+      <input name="in" type="float" nodename="scaled_specular_F0_clamped" />
+    </convert>
+    <mix name="Edielectric" type="color3">
+      <input name="fg" type="color3" nodename="Etranslucent" />
+      <input name="bg" type="color3" nodename="Eopaque" />
+      <input name="mix" type="float" nodename="transmission_weight_clamped" />
     </mix>
     <!-- Thus calculate overall base albedo estimate approximation, Ebase  -->
     <mix name="Ebase" type="color3">
@@ -739,7 +845,7 @@
       <input name="bg" type="color3" nodename="Edielectric" />
       <input name="mix" type="float" nodename="base_metalness_clamped" />
     </mix>
-    <!-- Final base inter-reflection darkening darkening factor due to coat,
+    <!-- Final base inter-reflection darkening factor due to coat,
          where Tcoat2 = coat_color:
               base_darkening = (1 - Kcoat) / (1 - Ebase*Kcoat*Tcoat2) -->
     <multiply name="Ebase_Kcoat" type="color3">
@@ -748,7 +854,7 @@
     </multiply>
     <multiply name="Ebase_Kcoat_Tcoat2" type="color3">
       <input name="in1" type="color3" nodename="Ebase_Kcoat" />
-      <input name="in2" type="color3" interfacename="coat_color" />
+      <input name="in2" type="color3" nodename="coat_color_clamped" />
     </multiply>
     <subtract name="one_minus_Kcoat" type="float">
       <input name="in1" type="float" value="1.0" />
@@ -770,17 +876,85 @@
     <mix name="modulated_base_darkening" type="color3">
       <input name="fg" type="color3" nodename="base_darkening" />
       <input name="bg" type="color3" value="1.0, 1.0, 1.0" />
-      <input name="mix" type="float" interfacename="coat_darkening" />
+      <input name="mix" type="float" nodename="coat_darkening_clamped" />
     </mix>
-    <multiply name="darkened_base_substrate" type="BSDF">
-      <input name="in1" type="BSDF" nodename="base_substrate" />
-      <input name="in2" type="color3" nodename="modulated_base_darkening" />
-    </multiply>
-    <!-- Base substrate, attenuated due to absorption color, and (optional) inter-reflection darkening  -->
-    <multiply name="base_substrate_attenuated" type="BSDF">
-      <input name="in1" type="BSDF" nodename="darkened_base_substrate" />
+    <!-- Light reflected from the base passes through the coat twice, so is attenuated by Tcoat^2 = coat_color,
+         and by the (optional) inter-reflection darkening -->
+    <multiply name="coat_reflection_attenuation" type="color3">
+      <input name="in1" type="color3" nodename="modulated_base_darkening" />
       <input name="in2" type="color3" nodename="coat_color_clamped" />
     </multiply>
+    <!-- Light transmitted through the coat into (or out of) the base passes through the coat once, so is attenuated
+         by Tcoat = sqrt(coat_color) only (giving Tcoat^2 for a ray passing through a coated object), and isn't
+         darkened. This applies to the transmission lobe of the translucent base, and to the transmission lobe of the
+         thin-walled subsurface (since in thin-walled mode the coat is assumed to be on the upper side only). -->
+    <power name="coat_transmittance" type="color3">
+      <input name="in1" type="color3" nodename="coat_color_clamped" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <!-- Base substrate under the coat, with each reflection lobe attenuated by coat_reflection_attenuation,
+         and each transmission lobe by coat_transmittance -->
+    <multiply name="metal_bsdf_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="metal_bsdf_with_haze" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <multiply name="dielectric_reflection_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="dielectric_reflection_with_haze" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <multiply name="subsurface_thin_walled_reflection_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="subsurface_thin_walled_reflection_bsdf" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <multiply name="subsurface_thin_walled_transmission_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="subsurface_thin_walled_transmission_bsdf" />
+      <input name="in2" type="color3" nodename="coat_transmittance" />
+    </multiply>
+    <mix name="subsurface_thin_walled_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="subsurface_thin_walled_reflection_attenuated" />
+      <input name="bg" type="BSDF" nodename="subsurface_thin_walled_transmission_attenuated" />
+      <input name="mix" type="float" nodename="subsurface_thin_walled_brdf_mix_factor" />
+    </mix>
+    <multiply name="subsurface_bsdf_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="subsurface_bsdf" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <mix name="selected_subsurface_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="subsurface_thin_walled_attenuated" />
+      <input name="bg" type="BSDF" nodename="subsurface_bsdf_attenuated" />
+      <input name="mix" type="float" nodename="subsurface_selector" />
+    </mix>
+    <multiply name="diffuse_bsdf_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="diffuse_bsdf" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <mix name="opaque_base_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="selected_subsurface_attenuated" />
+      <input name="bg" type="BSDF" nodename="diffuse_bsdf_attenuated" />
+      <input name="mix" type="float" nodename="subsurface_weight_clamped" />
+    </mix>
+    <multiply name="dielectric_transmission_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="dielectric_transmission" />
+      <input name="in2" type="color3" nodename="coat_transmittance" />
+    </multiply>
+    <layer name="dielectric_volume_transmission_attenuated" type="BSDF">
+      <input name="top" type="BSDF" nodename="dielectric_transmission_attenuated" />
+      <input name="base" type="VDF" nodename="dielectric_volume" />
+    </layer>
+    <mix name="dielectric_substrate_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="dielectric_volume_transmission_attenuated" />
+      <input name="bg" type="BSDF" nodename="opaque_base_attenuated" />
+      <input name="mix" type="float" nodename="transmission_weight_clamped" />
+    </mix>
+    <layer name="dielectric_base_attenuated" type="BSDF">
+      <input name="top" type="BSDF" nodename="dielectric_reflection_attenuated" />
+      <input name="base" type="BSDF" nodename="dielectric_substrate_attenuated" />
+    </layer>
+    <mix name="base_substrate_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="metal_bsdf_attenuated" />
+      <input name="bg" type="BSDF" nodename="dielectric_base_attenuated" />
+      <input name="mix" type="float" nodename="base_metalness_clamped" />
+    </mix>
     <!-- Coat BSDF  -->
     <open_pbr_anisotropy name="coat_roughness_vector" type="vector2">
       <input name="roughness" type="float" nodename="coat_roughness_clamped" />
@@ -803,7 +977,7 @@
     <mix name="partially_coated_base" type="BSDF">
       <input name="fg" type="BSDF" nodename="coated_base_substrate" />
       <input name="bg" type="BSDF" nodename="base_substrate" />
-      <input name="mix" type="float" interfacename="coat_weight" />
+      <input name="mix" type="float" nodename="coat_weight_clamped" />
     </mix>
 
     <!-- Fuzz Layer -->
@@ -836,6 +1010,10 @@
       <input name="in1" type="float" nodename="coat_ior_to_F0_sqrt" />
       <input name="in2" type="float" nodename="coat_ior_to_F0_sqrt" />
     </multiply>
+    <subtract name="one_minus_coat_F0" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="coat_ior_to_F0" />
+    </subtract>
     <multiply name="weighted_emission_luminance" type="float">
       <input name="in1" type="float" nodename="emission_weight_clamped" />
       <input name="in2" type="float" nodename="emission_luminance_nonnegative" />
