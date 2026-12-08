@@ -884,13 +884,16 @@
       <input name="in1" type="color3" nodename="modulated_base_darkening" />
       <input name="in2" type="color3" nodename="coat_color_clamped" />
     </multiply>
-    <!-- Light transmitted into (or out of) the translucent base passes through the coat once, so is attenuated
-         by Tcoat = sqrt(coat_color) only (giving Tcoat^2 for a ray passing through a coated object) -->
+    <!-- Light transmitted through the coat into (or out of) the base passes through the coat once, so is attenuated
+         by Tcoat = sqrt(coat_color) only (giving Tcoat^2 for a ray passing through a coated object), and isn't
+         darkened. This applies to the transmission lobe of the translucent base, and to the transmission lobe of the
+         thin-walled subsurface (since in thin-walled mode the coat is assumed to be on the upper side only). -->
     <power name="coat_transmittance" type="color3">
       <input name="in1" type="color3" nodename="coat_color_clamped" />
       <input name="in2" type="float" value="0.5" />
     </power>
-    <!-- Base substrate under the coat, attenuated as above -->
+    <!-- Base substrate under the coat, with each reflection lobe attenuated by coat_reflection_attenuation,
+         and each transmission lobe by coat_transmittance -->
     <multiply name="metal_bsdf_attenuated" type="BSDF">
       <input name="in1" type="BSDF" nodename="metal_bsdf_with_haze" />
       <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
@@ -899,10 +902,37 @@
       <input name="in1" type="BSDF" nodename="dielectric_reflection_with_haze" />
       <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
     </multiply>
-    <multiply name="opaque_base_attenuated" type="BSDF">
-      <input name="in1" type="BSDF" nodename="opaque_base" />
+    <multiply name="subsurface_thin_walled_reflection_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="subsurface_thin_walled_reflection_bsdf" />
       <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
     </multiply>
+    <multiply name="subsurface_thin_walled_transmission_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="subsurface_thin_walled_transmission_bsdf" />
+      <input name="in2" type="color3" nodename="coat_transmittance" />
+    </multiply>
+    <mix name="subsurface_thin_walled_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="subsurface_thin_walled_reflection_attenuated" />
+      <input name="bg" type="BSDF" nodename="subsurface_thin_walled_transmission_attenuated" />
+      <input name="mix" type="float" nodename="subsurface_thin_walled_brdf_mix_factor" />
+    </mix>
+    <multiply name="subsurface_bsdf_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="subsurface_bsdf" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <mix name="selected_subsurface_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="subsurface_thin_walled_attenuated" />
+      <input name="bg" type="BSDF" nodename="subsurface_bsdf_attenuated" />
+      <input name="mix" type="float" nodename="subsurface_selector" />
+    </mix>
+    <multiply name="diffuse_bsdf_attenuated" type="BSDF">
+      <input name="in1" type="BSDF" nodename="diffuse_bsdf" />
+      <input name="in2" type="color3" nodename="coat_reflection_attenuation" />
+    </multiply>
+    <mix name="opaque_base_attenuated" type="BSDF">
+      <input name="fg" type="BSDF" nodename="selected_subsurface_attenuated" />
+      <input name="bg" type="BSDF" nodename="diffuse_bsdf_attenuated" />
+      <input name="mix" type="float" nodename="subsurface_weight_clamped" />
+    </mix>
     <multiply name="dielectric_transmission_attenuated" type="BSDF">
       <input name="in1" type="BSDF" nodename="dielectric_transmission" />
       <input name="in2" type="color3" nodename="coat_transmittance" />
@@ -947,7 +977,7 @@
     <mix name="partially_coated_base" type="BSDF">
       <input name="fg" type="BSDF" nodename="coated_base_substrate" />
       <input name="bg" type="BSDF" nodename="base_substrate" />
-      <input name="mix" type="float" interfacename="coat_weight" />
+      <input name="mix" type="float" nodename="coat_weight_clamped" />
     </mix>
 
     <!-- Fuzz Layer -->
