@@ -280,145 +280,138 @@
       <input name="high" type="float" value="1.0" />
     </clamp>
 
-    <!-- Roughening due to coat (physics-based formula, see spec Roughening section) -->
-    <!-- Convert roughness to GGX alpha: alpha = roughness^2 -->
-    <multiply name="coat_alpha" type="float">
-      <input name="in1" type="float" nodename="coat_roughness_clamped" />
-      <input name="in2" type="float" nodename="coat_roughness_clamped" />
+    <!-- Roughening of the base's specular lobes by the coat (see the coat Roughening section of the specification).
+         The base and haze lobes take the apparent roughness that the coat gives them, interpolated by coat_weight. -->
+    <!-- mu: the cosine of the view direction to the coat normal, held at its value at 80 degrees beyond -->
+    <viewdirection name="roughening_view_direction" type="vector3">
+      <input name="space" type="string" value="world" />
+    </viewdirection>
+    <normalize name="roughening_coat_normal" type="vector3">
+      <input name="in" type="vector3" interfacename="geometry_coat_normal" />
+    </normalize>
+    <dotproduct name="roughening_view_dot_coat_normal" type="float">
+      <input name="in1" type="vector3" nodename="roughening_view_direction" />
+      <input name="in2" type="vector3" nodename="roughening_coat_normal" />
+    </dotproduct>
+    <absval name="roughening_mu_unclamped" type="float">
+      <input name="in" type="float" nodename="roughening_view_dot_coat_normal" />
+    </absval>
+    <clamp name="roughening_mu" type="float">
+      <input name="in" type="float" nodename="roughening_mu_unclamped" />
+      <input name="low" type="float" value="0.173648" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <!-- T: the luminance of the coat's transmittance for one traversal along the normal, sqrt(coat_color) -->
+    <power name="roughening_coat_transmittance_color" type="color3">
+      <input name="in1" type="color3" nodename="coat_color_clamped" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <luminance name="roughening_coat_transmittance_luminance" type="color3">
+      <input name="in" type="color3" nodename="roughening_coat_transmittance_color" />
+      <input name="lumacoeffs" type="color3" value="0.2126, 0.7152, 0.0722" />
+    </luminance>
+    <extract name="roughening_coat_transmittance" type="float">
+      <input name="in" type="color3" nodename="roughening_coat_transmittance_luminance" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <!-- The coat's GGX widths along the base's tangent and bitangent. With phi the angle between the base and coat
+         tangents, the width along the base tangent is sqrt(alpha_t^2 cos^2(phi) + alpha_b^2 sin^2(phi)), and along the
+         bitangent the same with cos and sin swapped. The small constant gives shared axes if the tangents vanish. -->
+    <dotproduct name="roughening_tangents_dot" type="float">
+      <input name="in1" type="vector3" interfacename="geometry_tangent" />
+      <input name="in2" type="vector3" interfacename="geometry_coat_tangent" />
+    </dotproduct>
+    <multiply name="roughening_tangents_dot_sq" type="float">
+      <input name="in1" type="float" nodename="roughening_tangents_dot" />
+      <input name="in2" type="float" nodename="roughening_tangents_dot" />
     </multiply>
-    <multiply name="specular_alpha" type="float">
-      <input name="in1" type="float" nodename="specular_roughness_clamped" />
-      <input name="in2" type="float" nodename="specular_roughness_clamped" />
+    <dotproduct name="roughening_base_tangent_length_sq" type="float">
+      <input name="in1" type="vector3" interfacename="geometry_tangent" />
+      <input name="in2" type="vector3" interfacename="geometry_tangent" />
+    </dotproduct>
+    <dotproduct name="roughening_coat_tangent_length_sq" type="float">
+      <input name="in1" type="vector3" interfacename="geometry_coat_tangent" />
+      <input name="in2" type="vector3" interfacename="geometry_coat_tangent" />
+    </dotproduct>
+    <multiply name="roughening_tangents_length_sq" type="float">
+      <input name="in1" type="float" nodename="roughening_base_tangent_length_sq" />
+      <input name="in2" type="float" nodename="roughening_coat_tangent_length_sq" />
     </multiply>
-    <!-- B(eta) = 1.05 * (eta-1) * sqrt(1 + eta^2) / eta -->
-    <subtract name="roughening_eta_minus_1" type="float">
-      <input name="in1" type="float" nodename="coat_ior_nonnegative" />
-      <input name="in2" type="float" value="1.0" />
-    </subtract>
-    <multiply name="roughening_eta_sqr" type="float">
-      <input name="in1" type="float" nodename="coat_ior_nonnegative" />
-      <input name="in2" type="float" nodename="coat_ior_nonnegative" />
-    </multiply>
-    <add name="roughening_one_plus_eta_sqr" type="float">
-      <input name="in1" type="float" value="1.0" />
-      <input name="in2" type="float" nodename="roughening_eta_sqr" />
+    <add name="roughening_cos_sq_numerator" type="float">
+      <input name="in1" type="float" nodename="roughening_tangents_dot_sq" />
+      <input name="in2" type="float" value="1e-8" />
     </add>
-    <sqrt name="roughening_sqrt_one_plus_eta_sqr" type="float">
-      <input name="in" type="float" nodename="roughening_one_plus_eta_sqr" />
-    </sqrt>
-    <multiply name="roughening_eta_minus_1_times_sqrt" type="float">
-      <input name="in1" type="float" nodename="roughening_eta_minus_1" />
-      <input name="in2" type="float" nodename="roughening_sqrt_one_plus_eta_sqr" />
-    </multiply>
-    <divide name="roughening_B_eta_unscaled" type="float">
-      <input name="in1" type="float" nodename="roughening_eta_minus_1_times_sqrt" />
-      <input name="in2" type="float" nodename="coat_ior_nonnegative" />
-    </divide>
-    <multiply name="roughening_B_eta" type="float">
-      <input name="in1" type="float" nodename="roughening_B_eta_unscaled" />
-      <input name="in2" type="float" value="1.05" />
-    </multiply>
-    <!-- alpha_raw^2 = (eta * alpha_b)^2 + (B * alpha_c)^2 -->
-    <multiply name="roughening_eta_alpha_b" type="float">
-      <input name="in1" type="float" nodename="coat_ior_nonnegative" />
-      <input name="in2" type="float" nodename="specular_alpha" />
-    </multiply>
-    <multiply name="roughening_eta_alpha_b_sqr" type="float">
-      <input name="in1" type="float" nodename="roughening_eta_alpha_b" />
-      <input name="in2" type="float" nodename="roughening_eta_alpha_b" />
-    </multiply>
-    <multiply name="roughening_B_alpha_c" type="float">
-      <input name="in1" type="float" nodename="roughening_B_eta" />
-      <input name="in2" type="float" nodename="coat_alpha" />
-    </multiply>
-    <multiply name="roughening_B_alpha_c_sqr" type="float">
-      <input name="in1" type="float" nodename="roughening_B_alpha_c" />
-      <input name="in2" type="float" nodename="roughening_B_alpha_c" />
-    </multiply>
-    <add name="roughening_alpha_raw_sqr" type="float">
-      <input name="in1" type="float" nodename="roughening_eta_alpha_b_sqr" />
-      <input name="in2" type="float" nodename="roughening_B_alpha_c_sqr" />
+    <add name="roughening_cos_sq_denominator" type="float">
+      <input name="in1" type="float" nodename="roughening_tangents_length_sq" />
+      <input name="in2" type="float" value="1e-8" />
     </add>
-    <sqrt name="roughening_alpha_raw" type="float">
-      <input name="in" type="float" nodename="roughening_alpha_raw_sqr" />
-    </sqrt>
-    <!-- alpha_eff = 0.85 * tanh(alpha_raw / 0.85), via tanh(x) = (exp(2x)-1)/(exp(2x)+1) -->
-    <divide name="roughening_x" type="float">
-      <input name="in1" type="float" nodename="roughening_alpha_raw" />
-      <input name="in2" type="float" value="0.85" />
+    <divide name="roughening_cos_sq_phi" type="float">
+      <input name="in1" type="float" nodename="roughening_cos_sq_numerator" />
+      <input name="in2" type="float" nodename="roughening_cos_sq_denominator" />
     </divide>
-    <multiply name="roughening_two_x" type="float">
-      <input name="in1" type="float" nodename="roughening_x" />
-      <input name="in2" type="float" value="2.0" />
+    <multiply name="roughening_coat_alpha_sq" type="vector2">
+      <input name="in1" type="vector2" nodename="coat_roughness_vector" />
+      <input name="in2" type="vector2" nodename="coat_roughness_vector" />
     </multiply>
-    <exp name="roughening_e2x" type="float">
-      <input name="in" type="float" nodename="roughening_two_x" />
-    </exp>
-    <subtract name="roughening_e2x_minus_1" type="float">
-      <input name="in1" type="float" nodename="roughening_e2x" />
-      <input name="in2" type="float" value="1.0" />
-    </subtract>
-    <add name="roughening_e2x_plus_1" type="float">
-      <input name="in1" type="float" nodename="roughening_e2x" />
-      <input name="in2" type="float" value="1.0" />
-    </add>
-    <divide name="roughening_tanh" type="float">
-      <input name="in1" type="float" nodename="roughening_e2x_minus_1" />
-      <input name="in2" type="float" nodename="roughening_e2x_plus_1" />
-    </divide>
-    <multiply name="roughening_alpha_eff" type="float">
-      <input name="in1" type="float" value="0.85" />
-      <input name="in2" type="float" nodename="roughening_tanh" />
-    </multiply>
-    <!-- r_eff = sqrt(alpha_eff) -->
-    <sqrt name="coat_affected_specular_roughness" type="float">
-      <input name="in" type="float" nodename="roughening_alpha_eff" />
-    </sqrt>
-    <mix name="effective_specular_roughness" type="float">
-      <input name="fg" type="float" nodename="coat_affected_specular_roughness" />
-      <input name="bg" type="float" nodename="specular_roughness_clamped" />
-      <input name="mix" type="float" nodename="coat_weight_clamped" />
+    <extract name="roughening_coat_alpha_t_sq" type="float">
+      <input name="in" type="vector2" nodename="roughening_coat_alpha_sq" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="roughening_coat_alpha_b_sq" type="float">
+      <input name="in" type="vector2" nodename="roughening_coat_alpha_sq" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <mix name="roughening_coat_alpha_along_tangent_sq" type="float">
+      <input name="fg" type="float" nodename="roughening_coat_alpha_t_sq" />
+      <input name="bg" type="float" nodename="roughening_coat_alpha_b_sq" />
+      <input name="mix" type="float" nodename="roughening_cos_sq_phi" />
     </mix>
+    <mix name="roughening_coat_alpha_along_bitangent_sq" type="float">
+      <input name="fg" type="float" nodename="roughening_coat_alpha_b_sq" />
+      <input name="bg" type="float" nodename="roughening_coat_alpha_t_sq" />
+      <input name="mix" type="float" nodename="roughening_cos_sq_phi" />
+    </mix>
+    <combine2 name="roughening_coat_alpha_along_base_sq" type="vector2">
+      <input name="in1" type="float" nodename="roughening_coat_alpha_along_tangent_sq" />
+      <input name="in2" type="float" nodename="roughening_coat_alpha_along_bitangent_sq" />
+    </combine2>
+    <sqrt name="roughening_coat_alpha_along_base" type="vector2">
+      <input name="in" type="vector2" nodename="roughening_coat_alpha_along_base_sq" />
+    </sqrt>
 
-    <!-- Calculate main specular roughness -->
-    <open_pbr_anisotropy name="main_roughness" type="vector2">
-      <input name="roughness" type="float" nodename="effective_specular_roughness" />
+    <!-- Calculate main specular roughness, roughened by the coat -->
+    <open_pbr_anisotropy name="specular_roughness_vector" type="vector2">
+      <input name="roughness" type="float" nodename="specular_roughness_clamped" />
       <input name="anisotropy" type="float" nodename="specular_roughness_anisotropy_clamped" />
     </open_pbr_anisotropy>
+    <open_pbr_coat_roughening name="main_roughness" type="vector2">
+      <input name="base_alpha" type="vector2" nodename="specular_roughness_vector" />
+      <input name="coat_alpha" type="vector2" nodename="roughening_coat_alpha_along_base" />
+      <input name="coat_ior" type="float" nodename="coat_ior_nonnegative" />
+      <input name="mu" type="float" nodename="roughening_mu" />
+      <input name="coat_transmittance" type="float" nodename="roughening_coat_transmittance" />
+      <input name="coat_weight" type="float" nodename="coat_weight_clamped" />
+    </open_pbr_coat_roughening>
 
-    <!-- Calculate haze specular roughness -->
+    <!-- Calculate haze specular roughness, roughened by the coat -->
     <!-- r_haze = lerp(specular_roughness, 1.0, specular_haze_spread) -->
     <mix name="haze_roughness_base" type="float">
       <input name="fg" type="float" value="1.0" />
       <input name="bg" type="float" nodename="specular_roughness_clamped" />
       <input name="mix" type="float" nodename="specular_haze_spread_clamped" />
     </mix>
-    <!-- Apply coat roughening to haze roughness -->
-    <power name="haze_roughness_to_power_4" type="float">
-      <input name="in1" type="float" nodename="haze_roughness_base" />
-      <input name="in2" type="float" value="4.0" />
-    </power>
-    <add name="add_coat_and_haze_roughnesses_to_power_4" type="float">
-      <input name="in1" type="float" nodename="two_times_coat_roughness_to_power_4" />
-      <input name="in2" type="float" nodename="haze_roughness_to_power_4" />
-    </add>
-    <min name="min_1_add_coat_and_haze_roughnesses_to_power_4" type="float">
-      <input name="in1" type="float" value="1.0" />
-      <input name="in2" type="float" nodename="add_coat_and_haze_roughnesses_to_power_4" />
-    </min>
-    <power name="coat_affected_haze_roughness" type="float">
-      <input name="in1" type="float" nodename="min_1_add_coat_and_haze_roughnesses_to_power_4" />
-      <input name="in2" type="float" value="0.25" />
-    </power>
-    <mix name="effective_haze_roughness" type="float">
-      <input name="fg" type="float" nodename="coat_affected_haze_roughness" />
-      <input name="bg" type="float" nodename="haze_roughness_base" />
-      <input name="mix" type="float" nodename="coat_weight_clamped" />
-    </mix>
-    <open_pbr_anisotropy name="haze_roughness" type="vector2">
-      <input name="roughness" type="float" nodename="effective_haze_roughness" />
+    <open_pbr_anisotropy name="haze_roughness_vector" type="vector2">
+      <input name="roughness" type="float" nodename="haze_roughness_base" />
       <input name="anisotropy" type="float" nodename="specular_roughness_anisotropy_clamped" />
     </open_pbr_anisotropy>
+    <open_pbr_coat_roughening name="haze_roughness" type="vector2">
+      <input name="base_alpha" type="vector2" nodename="haze_roughness_vector" />
+      <input name="coat_alpha" type="vector2" nodename="roughening_coat_alpha_along_base" />
+      <input name="coat_ior" type="float" nodename="coat_ior_nonnegative" />
+      <input name="mu" type="float" nodename="roughening_mu" />
+      <input name="coat_transmittance" type="float" nodename="roughening_coat_transmittance" />
+      <input name="coat_weight" type="float" nodename="coat_weight_clamped" />
+    </open_pbr_coat_roughening>
 
     <!-- Subsurface (thin-walled) -->
     <oren_nayar_diffuse_bsdf name="subsurface_thin_walled_reflection_bsdf" type="BSDF">
@@ -996,6 +989,177 @@
       <input name="in1" type="float" nodename="alpha_x" />
       <input name="in2" type="float" nodename="alpha_y" />
     </combine2>
+    <output name="out" type="vector2" nodename="result" />
+  </nodegraph>
+
+
+  <!--
+    OpenPBR Coat Roughening node definition
+  -->
+  <nodedef name="ND_open_pbr_coat_roughening" node="open_pbr_coat_roughening" nodegroup="pbr"
+           doc="Computes the GGX widths of a base specular lobe roughened by a rough coat, as recommended in the OpenPBR specification.">
+    <input name="base_alpha" type="vector2" value="0.0, 0.0" doc="GGX widths of the base lobe along its tangent and bitangent." />
+    <input name="coat_alpha" type="vector2" value="0.0, 0.0" doc="GGX widths of the coat along the base tangent and bitangent." />
+    <input name="coat_ior" type="float" value="1.5" doc="IOR of the coat relative to the medium outside." />
+    <input name="mu" type="float" value="1.0" doc="Cosine of the view direction to the coat normal, at least cos(80 degrees)." />
+    <input name="coat_transmittance" type="float" value="1.0" doc="Luminance of the transmittance of one traversal of the coat along the normal." />
+    <input name="coat_weight" type="float" value="1.0" doc="Presence weight of the coat." />
+    <output name="out" type="vector2" />
+  </nodedef>
+
+  <!--
+    OpenPBR Coat Roughening graph definition
+  -->
+  <nodegraph name="NG_open_pbr_coat_roughening" nodedef="ND_open_pbr_coat_roughening">
+    <!-- eta mu_t = sqrt(eta^2 - 1 + mu^2) -->
+    <multiply name="eta_sq" type="float">
+      <input name="in1" type="float" interfacename="coat_ior" />
+      <input name="in2" type="float" interfacename="coat_ior" />
+    </multiply>
+    <multiply name="mu_sq" type="float">
+      <input name="in1" type="float" interfacename="mu" />
+      <input name="in2" type="float" interfacename="mu" />
+    </multiply>
+    <subtract name="eta_sq_minus_1" type="float">
+      <input name="in1" type="float" nodename="eta_sq" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <add name="eta_mu_t_sq" type="float">
+      <input name="in1" type="float" nodename="eta_sq_minus_1" />
+      <input name="in2" type="float" nodename="mu_sq" />
+    </add>
+    <max name="eta_mu_t_sq_nonnegative" type="float">
+      <input name="in1" type="float" nodename="eta_mu_t_sq" />
+      <input name="in2" type="float" value="0.0" />
+    </max>
+    <sqrt name="eta_mu_t" type="float">
+      <input name="in" type="float" nodename="eta_mu_t_sq_nonnegative" />
+    </sqrt>
+    <!-- One-bounce roughness: alpha_1 = (w_B^k + 2 w_C^k)^(1/k) / (2 mu), with k = sqrt(2),
+         w_B = 2 eta mu_t alpha_B (the base reflection) and w_C = |eta mu_t - mu| alpha_C (each coat crossing) -->
+    <multiply name="jump_base" type="float">
+      <input name="in1" type="float" nodename="eta_mu_t" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <subtract name="eta_mu_t_minus_mu" type="float">
+      <input name="in1" type="float" nodename="eta_mu_t" />
+      <input name="in2" type="float" interfacename="mu" />
+    </subtract>
+    <absval name="jump_coat" type="float">
+      <input name="in" type="float" nodename="eta_mu_t_minus_mu" />
+    </absval>
+    <multiply name="width_base" type="vector2">
+      <input name="in1" type="vector2" interfacename="base_alpha" />
+      <input name="in2" type="float" nodename="jump_base" />
+    </multiply>
+    <multiply name="width_coat" type="vector2">
+      <input name="in1" type="vector2" interfacename="coat_alpha" />
+      <input name="in2" type="float" nodename="jump_coat" />
+    </multiply>
+    <power name="width_base_pow" type="vector2">
+      <input name="in1" type="vector2" nodename="width_base" />
+      <input name="in2" type="float" value="1.4142136" />
+    </power>
+    <power name="width_coat_pow" type="vector2">
+      <input name="in1" type="vector2" nodename="width_coat" />
+      <input name="in2" type="float" value="1.4142136" />
+    </power>
+    <multiply name="two_width_coat_pow" type="vector2">
+      <input name="in1" type="vector2" nodename="width_coat_pow" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <add name="width_pow_sum" type="vector2">
+      <input name="in1" type="vector2" nodename="width_base_pow" />
+      <input name="in2" type="vector2" nodename="two_width_coat_pow" />
+    </add>
+    <power name="width_sum" type="vector2">
+      <input name="in1" type="vector2" nodename="width_pow_sum" />
+      <input name="in2" type="float" value="0.70710678" />
+    </power>
+    <multiply name="two_mu" type="float">
+      <input name="in1" type="float" interfacename="mu" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <divide name="alpha_one_bounce" type="vector2">
+      <input name="in1" type="vector2" nodename="width_sum" />
+      <input name="in2" type="float" nodename="two_mu" />
+    </divide>
+    <!-- Saturation by total internal reflection and absorption: alpha_1 / sqrt(1 + alpha_1/alpha_sat), with
+         1/alpha_sat = 1/(4 mu^2) + eta (1 - T^8)/(0.8 mu), floored at the base's own width -->
+    <divide name="inv_sat_tir" type="float">
+      <input name="in1" type="float" value="0.25" />
+      <input name="in2" type="float" nodename="mu_sq" />
+    </divide>
+    <power name="transmittance_pow_8" type="float">
+      <input name="in1" type="float" interfacename="coat_transmittance" />
+      <input name="in2" type="float" value="8.0" />
+    </power>
+    <subtract name="one_minus_transmittance_pow_8" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="transmittance_pow_8" />
+    </subtract>
+    <multiply name="inv_sat_absorption_numerator" type="float">
+      <input name="in1" type="float" interfacename="coat_ior" />
+      <input name="in2" type="float" nodename="one_minus_transmittance_pow_8" />
+    </multiply>
+    <multiply name="inv_sat_absorption_denominator" type="float">
+      <input name="in1" type="float" interfacename="mu" />
+      <input name="in2" type="float" value="0.8" />
+    </multiply>
+    <divide name="inv_sat_absorption" type="float">
+      <input name="in1" type="float" nodename="inv_sat_absorption_numerator" />
+      <input name="in2" type="float" nodename="inv_sat_absorption_denominator" />
+    </divide>
+    <add name="inv_sat" type="float">
+      <input name="in1" type="float" nodename="inv_sat_tir" />
+      <input name="in2" type="float" nodename="inv_sat_absorption" />
+    </add>
+    <multiply name="alpha_over_sat" type="vector2">
+      <input name="in1" type="vector2" nodename="alpha_one_bounce" />
+      <input name="in2" type="float" nodename="inv_sat" />
+    </multiply>
+    <add name="one_plus_alpha_over_sat" type="vector2">
+      <input name="in1" type="vector2" nodename="alpha_over_sat" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <sqrt name="saturation_denominator" type="vector2">
+      <input name="in" type="vector2" nodename="one_plus_alpha_over_sat" />
+    </sqrt>
+    <divide name="alpha_saturated" type="vector2">
+      <input name="in1" type="vector2" nodename="alpha_one_bounce" />
+      <input name="in2" type="vector2" nodename="saturation_denominator" />
+    </divide>
+    <max name="alpha_saturated_floored" type="vector2">
+      <input name="in1" type="vector2" nodename="alpha_saturated" />
+      <input name="in2" type="vector2" interfacename="base_alpha" />
+    </max>
+    <!-- A coat less dense than the medium outside cannot trap light, so takes the one-bounce roughness -->
+    <ifgreatereq name="alpha_coated" type="vector2">
+      <input name="value1" type="float" interfacename="coat_ior" />
+      <input name="value2" type="float" value="1.0" />
+      <input name="in1" type="vector2" nodename="alpha_saturated_floored" />
+      <input name="in2" type="vector2" nodename="alpha_one_bounce" />
+    </ifgreatereq>
+    <min name="alpha_coated_clamped" type="vector2">
+      <input name="in1" type="vector2" nodename="alpha_coated" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
+    <!-- Interpolate the roughness r = sqrt(alpha) between the uncoated and coated lobes by the coat weight -->
+    <sqrt name="r_coated" type="vector2">
+      <input name="in" type="vector2" nodename="alpha_coated_clamped" />
+    </sqrt>
+    <sqrt name="r_uncoated" type="vector2">
+      <input name="in" type="vector2" interfacename="base_alpha" />
+    </sqrt>
+    <mix name="r_mixed" type="vector2">
+      <input name="fg" type="vector2" nodename="r_coated" />
+      <input name="bg" type="vector2" nodename="r_uncoated" />
+      <input name="mix" type="float" interfacename="coat_weight" />
+    </mix>
+    <multiply name="result" type="vector2">
+      <input name="in1" type="vector2" nodename="r_mixed" />
+      <input name="in2" type="vector2" nodename="r_mixed" />
+    </multiply>
     <output name="out" type="vector2" nodename="result" />
   </nodegraph>
 
