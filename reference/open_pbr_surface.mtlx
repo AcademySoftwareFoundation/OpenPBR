@@ -23,6 +23,10 @@
            doc="Index of refraction of the dielectric base." />
     <input name="specular_roughness_anisotropy" type="float" value="0.0" uimin="0.0" uimax="1.0" uiname="Specular Anisotropy" uifolder="Specular" uiadvanced="true"
            doc="The directional bias of the roughness of the metal/dielectric base, resulting in increasingly stretched highlights along the tangent direction." />
+    <input name="specular_haze" type="float" value="0.0" uimin="0.0" uimax="1.0" uiname="Specular Haze" uifolder="Specular" uiadvanced="true"
+           doc="Mix weight of a secondary specular lobe for a hazy gloss appearance." />
+    <input name="specular_haze_spread" type="float" value="0.3" uimin="0.0" uimax="1.0" uiname="Specular Haze Spread" uifolder="Specular" uiadvanced="true"
+           doc="Extra roughness of the secondary haze lobe, interpolating between core roughness and 1." />
     <input name="transmission_weight" type="float" value="0.0" uimin="0.0" uimax="1.0" uiname="Transmission Weight" uifolder="Transmission" uiadvanced="true" hint="transparency"
            doc="Mixture weight between the transparent and opaque dielectric base. The greater the value the more transparent the material." />
     <input name="transmission_color" type="color3" value="1, 1, 1" uimin="0,0,0" uimax="1,1,1" uiname="Transmission Color" uifolder="Transmission" uiadvanced="true"
@@ -31,7 +35,7 @@
            doc="Specifies the distance light travels inside the transparent base before it becomes exactly the transmission_color according to Beer's law." />
     <input name="transmission_scatter" type="color3" value="0, 0, 0" uimin="0,0,0" uimax="1,1,1" uiname="Transmission Scatter" uifolder="Transmission" uiadvanced="true"
            doc="Controls the color of light volumetrically scattered inside the transparent base. Suitable for materials with visually significant scattering such as honey, fruit juice, murky water, opalescent glass, or milky glass." />
-    <input name="transmission_scatter_anisotropy" type="float" value="0.0" uimin="-1.0" uimax="1.0" uiname="Transmission Anisotropy" uifolder="Transmission" uiadvanced="true"
+    <input name="transmission_scatter_anisotropy" type="float" value="0.0" uimin="-1.0" uimax="1.0" uiname="Transmission Scatter Anisotropy" uifolder="Transmission" uiadvanced="true"
            doc="The amount of directional bias, or anisotropy, of the volumetric scattering in the transparent base." />
     <input name="transmission_dispersion_scale" type="float" value="0.0" uimin="0.0" uimax="1.0" uiname="Transmission Dispersion Scale" uifolder="Transmission" uiadvanced="true"
            doc="Linearly scales the amount of dispersion." />
@@ -45,7 +49,7 @@
            doc="Length scale of the subsurface scattering mean free path." />
     <input name="subsurface_radius_scale" type="color3" value="1.0, 0.5, 0.25" uimin="0,0,0" uimax="1,1,1" uiname="Subsurface Radius Scale" uifolder="Subsurface" uiadvanced="true"
            doc="RGB multiplier to subsurface_radius, giving the per-channel scattering mean-free-paths." />
-    <input name="subsurface_scatter_anisotropy" type="float" value="0.0" uimin="-1.0" uimax="1.0" uiname="Subsurface Anisotropy" uifolder="Subsurface" uiadvanced="true"
+    <input name="subsurface_scatter_anisotropy" type="float" value="0.0" uimin="-1.0" uimax="1.0" uiname="Subsurface Scatter Anisotropy" uifolder="Subsurface" uiadvanced="true"
            doc="Controls the phase-function of subsurface scattering, where zero scatters light evenly, positive values scatter forwards, and negative values scatter backwards." />
     <input name="fuzz_weight" type="float" value="0.0" uimin="0.0" uimax="1.0" uiname="Fuzz Weight" uifolder="Fuzz" uiadvanced="true"
            doc="The presence weight of a fuzz layer that can be used to approximate microfibers, for fabrics such as velvet and satin as well as dust grains." />
@@ -138,6 +142,16 @@
     </max>
     <clamp name="specular_roughness_anisotropy_clamped" type="float">
       <input name="in" type="float" interfacename="specular_roughness_anisotropy" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <clamp name="specular_haze_clamped" type="float">
+      <input name="in" type="float" interfacename="specular_haze" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <clamp name="specular_haze_spread_clamped" type="float">
+      <input name="in" type="float" interfacename="specular_haze_spread" />
       <input name="low" type="float" value="0.0" />
       <input name="high" type="float" value="1.0" />
     </clamp>
@@ -372,6 +386,40 @@
       <input name="anisotropy" type="float" nodename="specular_roughness_anisotropy_clamped" />
     </open_pbr_anisotropy>
 
+    <!-- Calculate haze specular roughness -->
+    <!-- r_haze = lerp(specular_roughness, 1.0, specular_haze_spread) -->
+    <mix name="haze_roughness_base" type="float">
+      <input name="fg" type="float" value="1.0" />
+      <input name="bg" type="float" nodename="specular_roughness_clamped" />
+      <input name="mix" type="float" nodename="specular_haze_spread_clamped" />
+    </mix>
+    <!-- Apply coat roughening to haze roughness -->
+    <power name="haze_roughness_to_power_4" type="float">
+      <input name="in1" type="float" nodename="haze_roughness_base" />
+      <input name="in2" type="float" value="4.0" />
+    </power>
+    <add name="add_coat_and_haze_roughnesses_to_power_4" type="float">
+      <input name="in1" type="float" nodename="two_times_coat_roughness_to_power_4" />
+      <input name="in2" type="float" nodename="haze_roughness_to_power_4" />
+    </add>
+    <min name="min_1_add_coat_and_haze_roughnesses_to_power_4" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="add_coat_and_haze_roughnesses_to_power_4" />
+    </min>
+    <power name="coat_affected_haze_roughness" type="float">
+      <input name="in1" type="float" nodename="min_1_add_coat_and_haze_roughnesses_to_power_4" />
+      <input name="in2" type="float" value="0.25" />
+    </power>
+    <mix name="effective_haze_roughness" type="float">
+      <input name="fg" type="float" nodename="coat_affected_haze_roughness" />
+      <input name="bg" type="float" nodename="haze_roughness_base" />
+      <input name="mix" type="float" nodename="coat_weight_clamped" />
+    </mix>
+    <open_pbr_anisotropy name="haze_roughness" type="vector2">
+      <input name="roughness" type="float" nodename="effective_haze_roughness" />
+      <input name="anisotropy" type="float" nodename="specular_roughness_anisotropy_clamped" />
+    </open_pbr_anisotropy>
+
     <!-- Subsurface (thin-walled) -->
     <oren_nayar_diffuse_bsdf name="subsurface_thin_walled_reflection_bsdf" type="BSDF">
       <input name="color" type="color3" nodename="subsurface_color_clamped" />
@@ -597,8 +645,38 @@
       <input name="bg" type="BSDF" nodename="dielectric_reflection" />
       <input name="mix" type="float" nodename="thin_film_weight_clamped" />
     </mix>
+
+    <!-- Dielectric Haze -->
+    <dielectric_bsdf name="dielectric_reflection_haze" type="BSDF">
+      <input name="tint" type="color3" nodename="specular_color_clamped" />
+      <input name="ior" type="float" nodename="modulated_eta_s" />
+      <input name="roughness" type="vector2" nodename="haze_roughness" />
+      <input name="normal" type="vector3" interfacename="geometry_normal" />
+      <input name="tangent" type="vector3" interfacename="geometry_tangent" />
+      <input name="scatter_mode" type="string" value="R" />
+    </dielectric_bsdf>
+    <dielectric_bsdf name="dielectric_reflection_haze_tf" type="BSDF">
+      <input name="tint" type="color3" nodename="specular_color_clamped" />
+      <input name="ior" type="float" nodename="modulated_eta_s" />
+      <input name="roughness" type="vector2" nodename="haze_roughness" />
+      <input name="normal" type="vector3" interfacename="geometry_normal" />
+      <input name="tangent" type="vector3" interfacename="geometry_tangent" />
+      <input name="scatter_mode" type="string" value="R" />
+      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_nm" />
+      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_nonnegative" />
+    </dielectric_bsdf>
+    <mix name="dielectric_reflection_haze_tf_mix" type="BSDF">
+      <input name="fg" type="BSDF" nodename="dielectric_reflection_haze_tf" />
+      <input name="bg" type="BSDF" nodename="dielectric_reflection_haze" />
+      <input name="mix" type="float" nodename="thin_film_weight_clamped" />
+    </mix>
+    <mix name="dielectric_reflection_with_haze" type="BSDF">
+      <input name="fg" type="BSDF" nodename="dielectric_reflection_haze_tf_mix" />
+      <input name="bg" type="BSDF" nodename="dielectric_reflection_tf_mix" />
+      <input name="mix" type="float" nodename="specular_haze_clamped" />
+    </mix>
     <layer name="dielectric_base" type="BSDF">
-      <input name="top" type="BSDF" nodename="dielectric_reflection_tf_mix" />
+      <input name="top" type="BSDF" nodename="dielectric_reflection_with_haze" />
       <input name="base" type="BSDF" nodename="dielectric_substrate" />
     </layer>
 
@@ -607,18 +685,44 @@
       <input name="in1" type="color3" nodename="base_color_clamped" />
       <input name="in2" type="float" nodename="base_weight_clamped" />
     </multiply>
+    <!-- specular_weight <= 1 scales the whole metal lobe, while specular_weight > 1
+         boosts the F0 and F82 colors (each clamped to [0, 1]) -->
+    <min name="metal_weight" type="float">
+      <input name="in1" type="float" nodename="specular_weight_nonnegative" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
+    <max name="metal_boost" type="float">
+      <input name="in1" type="float" nodename="specular_weight_nonnegative" />
+      <input name="in2" type="float" value="1.0" />
+    </max>
+    <multiply name="metal_F0_boosted" type="color3">
+      <input name="in1" type="color3" nodename="metal_reflectivity" />
+      <input name="in2" type="float" nodename="metal_boost" />
+    </multiply>
+    <min name="metal_F0" type="color3">
+      <input name="in1" type="color3" nodename="metal_F0_boosted" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
+    <multiply name="metal_F82_boosted" type="color3">
+      <input name="in1" type="color3" nodename="specular_color_clamped" />
+      <input name="in2" type="float" nodename="metal_boost" />
+    </multiply>
+    <min name="metal_F82" type="color3">
+      <input name="in1" type="color3" nodename="metal_F82_boosted" />
+      <input name="in2" type="float" value="1.0" />
+    </min>
     <generalized_schlick_bsdf name="metal_bsdf" type="BSDF">
-      <input name="weight" type="float" nodename="specular_weight_nonnegative" />
-      <input name="color0" type="color3" nodename="metal_reflectivity" />
-      <input name="color82" type="color3" nodename="specular_color_clamped" />
+      <input name="weight" type="float" nodename="metal_weight" />
+      <input name="color0" type="color3" nodename="metal_F0" />
+      <input name="color82" type="color3" nodename="metal_F82" />
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
     </generalized_schlick_bsdf>
     <generalized_schlick_bsdf name="metal_bsdf_tf" type="BSDF">
-      <input name="weight" type="float" nodename="specular_weight_nonnegative" />
-      <input name="color0" type="color3" nodename="metal_reflectivity" />
-      <input name="color82" type="color3" nodename="specular_color_clamped" />
+      <input name="weight" type="float" nodename="metal_weight" />
+      <input name="color0" type="color3" nodename="metal_F0" />
+      <input name="color82" type="color3" nodename="metal_F82" />
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
@@ -630,8 +734,39 @@
       <input name="bg" type="BSDF" nodename="metal_bsdf" />
       <input name="mix" type="float" nodename="thin_film_weight_clamped" />
     </mix>
+
+    <!-- Metal Haze -->
+    <generalized_schlick_bsdf name="metal_bsdf_haze" type="BSDF">
+      <input name="weight" type="float" nodename="metal_weight" />
+      <input name="color0" type="color3" nodename="metal_F0" />
+      <input name="color82" type="color3" nodename="metal_F82" />
+      <input name="roughness" type="vector2" nodename="haze_roughness" />
+      <input name="normal" type="vector3" interfacename="geometry_normal" />
+      <input name="tangent" type="vector3" interfacename="geometry_tangent" />
+    </generalized_schlick_bsdf>
+    <generalized_schlick_bsdf name="metal_bsdf_haze_tf" type="BSDF">
+      <input name="weight" type="float" nodename="metal_weight" />
+      <input name="color0" type="color3" nodename="metal_F0" />
+      <input name="color82" type="color3" nodename="metal_F82" />
+      <input name="roughness" type="vector2" nodename="haze_roughness" />
+      <input name="normal" type="vector3" interfacename="geometry_normal" />
+      <input name="tangent" type="vector3" interfacename="geometry_tangent" />
+      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_nm" />
+      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_nonnegative" />
+    </generalized_schlick_bsdf>
+    <mix name="metal_bsdf_haze_tf_mix" type="BSDF">
+      <input name="fg" type="BSDF" nodename="metal_bsdf_haze_tf" />
+      <input name="bg" type="BSDF" nodename="metal_bsdf_haze" />
+      <input name="mix" type="float" nodename="thin_film_weight_clamped" />
+    </mix>
+    <mix name="metal_bsdf_with_haze" type="BSDF">
+      <input name="fg" type="BSDF" nodename="metal_bsdf_haze_tf_mix" />
+      <input name="bg" type="BSDF" nodename="metal_bsdf_tf_mix" />
+      <input name="mix" type="float" nodename="specular_haze_clamped" />
+    </mix>
+
     <mix name="base_substrate" type="BSDF">
-      <input name="fg" type="BSDF" nodename="metal_bsdf_tf_mix" />
+      <input name="fg" type="BSDF" nodename="metal_bsdf_with_haze" />
       <input name="bg" type="BSDF" nodename="dielectric_base" />
       <input name="mix" type="float" nodename="base_metalness_clamped" />
     </mix>
@@ -658,8 +793,8 @@
     </subtract>
     <!-- Approximate base metal albedo estimate, Emetal  -->
     <multiply name="Emetal" type="color3">
-      <input name="in1" type="color3" nodename="base_color_clamped" />
-      <input name="in2" type="float" nodename="specular_weight_nonnegative" />
+      <input name="in1" type="color3" nodename="metal_F0" />
+      <input name="in2" type="float" nodename="metal_weight" />
     </multiply>
     <!-- Approximate base dielectric albedo estimate, Edielectric  -->
     <mix name="Edielectric" type="color3">
@@ -713,7 +848,7 @@
     <!-- Base substrate, attenuated due to absorption color, and (optional) inter-reflection darkening  -->
     <multiply name="base_substrate_attenuated" type="BSDF">
       <input name="in1" type="BSDF" nodename="darkened_base_substrate" />
-      <input name="in2" type="color3" nodename="coat_color" />
+      <input name="in2" type="color3" nodename="coat_color_clamped" />
     </multiply>
     <!-- Coat BSDF  -->
     <open_pbr_anisotropy name="coat_roughness_vector" type="vector2">
