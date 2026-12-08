@@ -1006,7 +1006,7 @@ In the full light transport within the coat, various physical effects [^porosity
 
    - The observed **`coat_color`** tint (defined as the square of the transmittance of the coat at normal incidence, $\mathbf{T}_\mathrm{coat}$ ) also darkens as the incidence angle changes due to the change in path length in the medium, as described in the View-dependent absorption section.
 
-   - The presence of a rough coat will increase the apparent roughness of the BSDF lobes of the underlying base. A recommendation for implementation of this effect is given in the coat Roughening section.
+   - The presence of the coat will increase the apparent roughness of the specular lobes of the underlying base, due to refraction even if the coat is smooth, and more so if it is rough. A recommendation for implementation of this effect is given in the coat Roughening section.
 
    - Care needs to be taken in the implementation to account for the refraction of the ray direction inside the coat. This is discussed in the Total internal reflection section.
 
@@ -1120,14 +1120,31 @@ and similarly for $\mu^t_o$. Note that at normal incidence, this factor reduces 
 
 ### Roughening
 
-If the coat is rough, the microfacet BSDF lobes of the underlying base substrate (metal and dielectric) are also effectively roughened. If this is not otherwise accounted for by the light transport, it can instead be reasonably approximated by directly altering the NDF of the base BSDFs.
+If the coat is rough, the specular lobes of the base look rougher than they are. Light that crosses the coat is deflected by the tilted microfacets of the coat surface, on the way in and again on the way out. Refraction at the coat surface also magnifies the angular spread of the base lobe, by $\eta_c$ at normal incidence and more toward grazing, so that even a smooth coat widens it. Total internal reflection at the coat surface traps the most strongly deflected light, which limits the widening at high roughness and toward grazing, and absorption in the coat narrows the lobe further by removing light that escapes only after internal reflections. If this is not otherwise accounted for by the light transport, it can instead be approximated by evaluating the specular lobes of the base at an *apparent roughness* $\tilde\alpha_\mathrm{B}$.
 
-A formula we recommend for this is obtained by identifying the NDF of each microfacet lobe as corresponding approximately to a Gaussian in slope-space with variance given by $\alpha_t^2 + \alpha_b^2 = r^4$ (in the notation of the [Microfacet model](index.html#model/microfacetmodel) section). Modeling the effect of the roughening as the convolution of these Gaussian NDFs (and double counting the coat variance since the reflection passes through the coat boundary twice), the resulting modified roughness of the base, $r'_\mathrm{B}$, (taking into account the presence weight of the coat, $\mathtt{C}=$ **`coat_weight`**) is given by
-\begin{equation}
-r'_\mathrm{B} = \mathrm{lerp}\Bigl( r_\mathrm{B}, \mathrm{min} \bigl(1, r^4_\mathrm{B} + 2 r^4_\mathrm{C} \bigr)^\frac{1}{4}, \mathtt{C} \Bigr)
+We recommend the following approximation [#Portsmouth2026], written in terms of the GGX widths $\alpha_\mathrm{B} = r_\mathrm{B}^2$ and $\alpha_\mathrm{C} = r_\mathrm{C}^2$, where $r_\mathrm{B}=$ **`specular_roughness`** and $r_\mathrm{C}=$ **`coat_roughness`**. Let $\mu$ be the cosine of the view direction to the coat normal, and $\mu_t$ that of the direction refracted into the coat, so that $\eta_c \mu_t = \sqrt{\eta_c^2 - 1 + \mu^2}$, where $\eta_c$ is the ratio of the coat IOR to the ambient IOR. The light returned from the base meets three rough events: the reflection by the base, which spreads it with the width $w_\mathrm{B}$, and two crossings of the coat surface, each of which spreads it with the width $w_\mathrm{C}$. Combined, these give the *one-bounce roughness*
+\begin{equation} \label{coat_roughening_one_bounce}
+\tilde\alpha_1 = \frac{1}{2\mu} \Bigl( w_\mathrm{B}^\kappa + 2\, w_\mathrm{C}^\kappa \Bigr)^{1/\kappa} \ , \qquad
+w_\mathrm{B} = 2\eta_c\mu_t\,\alpha_\mathrm{B} \ , \quad
+w_\mathrm{C} = |\eta_c\mu_t - \mu|\,\alpha_\mathrm{C} \ , \quad
+\kappa = \sqrt{2} \ .
 \end{equation}
-where $r_\mathrm{B}=$ **`specular_roughness`** and $r_\mathrm{C}=$ **`coat_roughness`**.
+For a smooth coat this reduces to $(\eta_c\mu_t/\mu)\,\alpha_\mathrm{B}$, the magnification by refraction. The exponent $\kappa$ describes how the widths of independent GGX deflections combine, between quadrature ($\kappa = 2$, as for Gaussians) and plain addition ($\kappa = 1$, as for Cauchy distributions). Total internal reflection and absorption are then accounted for by a saturation:
+\begin{equation} \label{coat_roughening_heuristic}
+\tilde\alpha_\mathrm{B} = \max\left( \alpha_\mathrm{B},\; \frac{\tilde\alpha_1}{\sqrt{1 + \tilde\alpha_1/\alpha_\mathrm{sat}}} \right) \ , \qquad
+\frac{1}{\alpha_\mathrm{sat}} = \frac{1}{4\mu^2} + \frac{\eta_c\,(1 - T^8)}{0.8\,\mu} \ ,
+\end{equation}
+where $T$ is the luminance of $\mathbf{T}_\mathrm{coat}$, the transmittance of one traversal of the coat along the normal (so that $\mathbf{T}^2_\mathrm{coat}=$ **`coat_color`**).[^coat_roughening_fit] In applying this:
 
+   - $\mu$ is clamped to no less than $\cos 80^\circ \approx 0.174$. Taking $\mu = \mu_o$ gives one apparent roughness per shading point, as needed for sampling the lobe and in a shading graph. A renderer that can vary the lobe with the light direction may instead take the reciprocal $\mu = \sqrt{\mu_i \mu_o}$; the two agree at the peak of the lobe.
+
+   - If $\eta_c < 1$, the coat cannot trap light, and $\tilde\alpha_\mathrm{B} = \tilde\alpha_1$.
+
+   - The apparent roughness (clamped to at most 1) replaces the base roughness throughout each specular lobe of the base, including the haze lobe: in the NDF, the masking-shadowing and any energy compensation. No separate lobe is needed for the light that escapes after internal reflections, since the saturation accounts for its widening. Diffuse lobes are unaffected. The dielectric base has a single microfacet distribution for its reflection and transmission, so both take $\tilde\alpha_\mathrm{B}$, though the light transmitted into the base is roughened somewhat differently ([#Portsmouth2026], Section 3.7).
+
+   - For anisotropic roughness, Equation [coat_roughening_heuristic] is applied separately along each of the base's axes, to the $\alpha_t$ and $\alpha_b$ of the base (Equation [openpbr-anisotropy-formula]) with the coat's width along the same axis. If **`geometry_coat_tangent`** differs from **`geometry_tangent`**, the coat's width along a base axis at the angle $\phi$ to the coat tangent may be taken as $(\alpha^2_{t,\mathrm{C}}\cos^2\phi + \alpha^2_{b,\mathrm{C}}\sin^2\phi)^{1/2}$, which neglects the turning of the lobe's axes toward the rough axis of the coat ([#Portsmouth2026], Appendix D).
+
+   - Physically, a partial coat gives a mix of the coated base lobe (at $\tilde\alpha_\mathrm{B}$) and the uncoated one (at $\alpha_\mathrm{B}$), weighted by the presence weight $\mathtt{C}=$ **`coat_weight`**. As a practical approximation, the roughness may be interpolated instead, along each axis: $r'_\mathrm{B} = \mathrm{lerp}\bigl(r_\mathrm{B}, \tilde\alpha_\mathrm{B}^{1/2}, \mathtt{C}\bigr)$.
 
 
 ### Total internal reflection
@@ -1194,9 +1211,9 @@ The fuzz BRDF $f_\mathrm{fuzz}$ and VDF $V_\mathrm{fuzz}$ are assumed to be deri
 
 The form of this model is the following (with $\mu_i, \mu_o$ the angle cosines to the normal of $\omega_i, \omega_o$):
 \begin{equation}
-\mu_i \, f_\mathrm{fuzz}(\omega_i, \omega_o) = \mathbf{F} \, E_\mathrm{fuzz}(\mu_o, \alpha) \, D(\mu_i | \mu_o, \alpha)
+\mu_i \, f_\mathrm{fuzz}(\omega_i, \omega_o) = \mathbf{F} \, E_\mathrm{fuzz}(\mu_o, r_F) \, D(\mu_i | \mu_o, r_F)
 \end{equation}
-where $\mathbf{F}$ = **`fuzz_color`**, $E_\mathrm{fuzz}(\mu_o, \alpha)$ (termed $R$ in [#Zeltner2022]) is the reflectance at angle cosine $\mu_o$ given roughness $\alpha$ = **`fuzz_roughness`** $\in [0,1]$, and $D(\mu_i | \mu_o, \alpha)$ is a lobe defined by linear transformations of a cosine lobe (LTCs), where the transformation matrices (and $E_\mathrm{fuzz}$) are tabulated in a grid in the $(\mu_o, \alpha)$ plane, with values fitted to a simulation of the scattering in the volumetric fuzz microflake layer. Since the LTC lobe $D$ is a normalized PDF over the hemisphere, the resulting albedo of $f_\mathrm{fuzz}$ is $\mathbf{F} \, E_\mathrm{fuzz}(\mu_o, \alpha)$.
+where $\mathbf{F}$ = **`fuzz_color`**, $E_\mathrm{fuzz}(\mu_o, r_F)$ (termed $R$ in [#Zeltner2022]) is the reflectance at angle cosine $\mu_o$ given roughness $r_F$ = **`fuzz_roughness`** $\in [0,1]$ (termed $\alpha$ in [#Zeltner2022]), and $D(\mu_i | \mu_o, r_F)$ is a lobe defined by linear transformations of a cosine lobe (LTCs), where the transformation matrices (and $E_\mathrm{fuzz}$) are tabulated in a grid in the $(\mu_o, r_F)$ plane, with values fitted to a simulation of the scattering in the volumetric fuzz microflake layer. Since the LTC lobe $D$ is a normalized PDF over the hemisphere, the resulting albedo of $f_\mathrm{fuzz}$ is $\mathbf{F} \, E_\mathrm{fuzz}(\mu_o, r_F)$.
 
 If using the albedo-scaling interpretation of layering, a reasonable approximation of the reflection from the fuzz layer combined with the reflection from the base is to take
 \begin{eqnarray}
@@ -1209,6 +1226,8 @@ Then accounting for the coverage weight of the fuzz layer, $\mathtt{F}$ = **`fuz
 \end{eqnarray}
 
 The fuzz shading normal is assumed to inherit from that of the substrate layer, the physical picture being that the fuzz volume settles and conforms to the geometry of the substrate. The substrate is generally a mixture of coat and uncoated base. Thus physically the fuzz model should be evaluated with each of the **`geometry_coat_normal`** and **`geometry_normal`** separately (if they differ), and the final result blended according to the **`coat_weight`**. As a practical approximation, it may be more convenient and efficient to instead approximate the fuzz normal by interpolating the coat and base normal according to **`coat_weight`**.
+
+Unlike the coat, the fuzz layer is index-matched with the ambient medium (IOR $n_a$), so refraction does not alter the direction of unscattered rays passing through it. Consequently, *we recommend that the base lobe should not be roughened by the fuzz layer.* The base lobe retains its original angular distribution, attenuated only by the extinction through the fuzz volume. Any apparent broadening of the overall reflected lobe arises from the scattered fuzz contribution sitting alongside the unmodified base lobe, not from widening the base lobe itself.
 
 
 Fuzz params          | Label     | Type     | Range        | Default       | Description
@@ -1716,6 +1735,8 @@ References
 
 [#Portsmouth2025]: Jamie Portsmouth, Laurent Belcour, Matthias Raab and Francis Liu. *The Minimal Retroreflective Microfacet Model*, to appear (2025)
 
+[#Portsmouth2026]: Jamie Portsmouth and Stephen Hill. *Through a Glass, Roughly: Lobe Roughening by Rough Coats and Thin Sheets*, submitted to the Journal of Computer Graphics Techniques (2026).
+
 [#Revie2011]: Donald Revie, *Implementing Fur Using Deferred Shading*, GPU Pro 2 (2011).
 
 [#Schott2023]: SCHOTT. [*Interactive Abbe Diagram*](https://www.schott.com/en-gb/interactive-abbe-diagram) (2023).
@@ -1798,6 +1819,8 @@ Values of $E_\mathrm{avg}(\eta)$ for $\eta < 1$ are related to the values for $\
 \end{equation}
 
 [^absorption_effect_on_K]: Technically, the _internal diffuse reflection coefficient_ $K$ described in the Darkening section should also be modified to account for the absorption, but the effect of this can reasonably be ignored.
+
+[^coat_roughening_fit]: The constants 4 and 0.8 and the power 8 are fitted to Monte Carlo simulations of a rough GGX dielectric coat over a GGX base, including multiple scattering between the microfacets. Over 564 clear and absorbing coats, with $\eta_c$ from 1.1 to 2.5, $\alpha_\mathrm{B}$ from 0.02 to 0.5, $\alpha_\mathrm{C}$ up to 0.7, $T$ from 0.2 to 1, and angles of incidence up to $80^\circ$, Equation [coat_roughening_heuristic] predicts the apparent roughness within 6% of the simulations on average [#Portsmouth2026].
 
 [^BSDF_BSSRDF_sum]: This sum of BSDF and BSSRDF can be justified mathematically by interpreting a BSDF as the special case of a BSSRDF restricted to equal exit and entry points.
 
